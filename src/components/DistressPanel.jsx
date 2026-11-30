@@ -30,8 +30,22 @@ const spell = (s) =>
     .map((c) => PHONETIC[c])
     .filter(Boolean)
     .join(' ')
-// MMSI e numeri a cifre staccate, come si dicono in radio
-const digits = (s) => (s || '').replace(/\D/g, '').split('').join(' ')
+// Cifre in radio: una alla volta, in parole inglesi come nel nominativo
+const DIGIT_WORDS = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine']
+const digits = (s) =>
+  (s || '')
+    .replace(/\D/g, '')
+    .split('')
+    .map((c) => DIGIT_WORDS[c])
+    .join(' ')
+// Ogni numero di una riga detto a cifre (12,5 → One Two virgola Five)
+const sayNumbers = (text, it) =>
+  text.replace(/\d+(?:[.,]\d+)?/g, (num) =>
+    num
+      .split(/[.,]/)
+      .map((part) => digits(part))
+      .join(it ? ' virgola ' : ' decimal ')
+  )
 
 // Natura del pericolo: testo italiano e inglese, tipo di chiamata suggerito
 const NATURES = [
@@ -76,19 +90,30 @@ function loadDraft() {
   }
 }
 
-// Posizione detta in radio: gradi e primi con un decimale
-function spokenPos(lat, lon, lang) {
+// Posizione detta in radio, a cifre: gradi (2 per la latitudine, 3 per la
+// longitudine) e primi con un decimale. Accanto, la stessa in numeri
+export function spokenPos(lat, lon, lang) {
+  const it = lang === 'it'
   const part = (v, isLat) => {
     const a = Math.abs(v)
-    const deg = Math.floor(a)
-    const min = ((a - deg) * 60).toFixed(1).replace('.', lang === 'it' ? ',' : '.')
-    const hemi = isLat ? (v >= 0 ? (lang === 'it' ? 'Nord' : 'North') : lang === 'it' ? 'Sud' : 'South') : v >= 0 ? (lang === 'it' ? 'Est' : 'East') : lang === 'it' ? 'Ovest' : 'West'
-    return `${deg}° ${min}' ${hemi}`
+    let deg = Math.floor(a)
+    let min = Math.round((a - deg) * 600) / 10
+    if (min >= 60) {
+      deg += 1
+      min = 0
+    }
+    const [mi, md] = min.toFixed(1).split('.')
+    const hemi = isLat ? (v >= 0 ? (it ? 'Nord' : 'North') : it ? 'Sud' : 'South') : v >= 0 ? (it ? 'Est' : 'East') : it ? 'Ovest' : 'West'
+    const spoken = `${digits(String(deg).padStart(isLat ? 2 : 3, '0'))} ${it ? 'gradi' : 'degrees'}, ${digits(mi.padStart(2, '0'))} ${it ? 'virgola' : 'decimal'} ${digits(md)} ${it ? 'primi' : 'minutes'} ${hemi}`
+    const written = `${String(deg).padStart(isLat ? 2 : 3, '0')}° ${mi.padStart(2, '0')}${it ? ',' : '.'}${md}' ${hemi[0] === 'O' ? 'W' : hemi[0]}`
+    return { spoken, written }
   }
-  return `${part(lat, true)}  ${part(lon, false)}`
+  const a = part(lat, true)
+  const b = part(lon, false)
+  return { spoken: `${a.spoken} — ${b.spoken}`, written: `${a.written}  ${b.written}` }
 }
 
-function script({ type, nature, other, aboard, extra, lang }, boat, pos) {
+export function script({ type, nature, other, aboard, extra, lang }, boat, pos) {
   const it = lang === 'it'
   const name = (boat.vesselName || (it ? 'nome della barca' : 'vessel name')).toUpperCase()
   const kind = it ? 'barca a vela' : 'sailing yacht'
@@ -98,7 +123,7 @@ function script({ type, nature, other, aboard, extra, lang }, boat, pos) {
   const what = (nature === 'other' ? other : it ? n.it : n.en) || (it ? '(natura del pericolo)' : '(nature of distress)')
   const signal = type === 'mayday' ? 'MAYDAY' : type === 'medico' ? 'PAN PAN MEDICO' : type === 'securite' ? 'SÉCURITÉ' : 'PAN PAN'
   const posLine = pos
-    ? `${it ? 'POSIZIONE' : 'MY POSITION'} ${pos}`
+    ? `${it ? 'POSIZIONE' : 'MY POSITION'} ${pos.spoken}`
     : it
       ? 'POSIZIONE: (GPS non disponibile: dire dove si è, rilevamento e distanza da un punto noto)'
       : 'MY POSITION: (no GPS: bearing and distance from a known point)'
@@ -122,12 +147,14 @@ function script({ type, nature, other, aboard, extra, lang }, boat, pos) {
       `${it ? 'QUI' : 'THIS IS'} ${kind} ${name} ${name} ${name}`,
       [cs, mmsi].filter(Boolean).join(', '),
       what.toUpperCase(),
-      pos ? `${it ? 'IN POSIZIONE' : 'IN POSITION'} ${pos}` : it ? 'IN POSIZIONE: (dove, rilevamento e distanza da un punto noto)' : 'IN POSITION: (bearing and distance from a known point)',
+      pos ? `${it ? 'IN POSIZIONE' : 'IN POSITION'} ${pos.spoken}` : it ? 'IN POSIZIONE: (dove, rilevamento e distanza da un punto noto)' : 'IN POSITION: (bearing and distance from a known point)',
       extra?.trim() || null,
       it ? 'PASSO E CHIUDO' : 'OUT',
-    ].filter(Boolean)
+    ]
+      .filter(Boolean)
+      .map((l) => (l.startsWith('IN POS') ? l : sayNumbers(l, it)))
   }
-  const loa = boat.loaM ? `${String(boat.loaM).replace('.', it ? ',' : '.')} m` : null
+  const loa = boat.loaM ? `${String(boat.loaM).replace('.', it ? ',' : '.')} ${it ? 'metri' : 'metres'}` : null
   const desc = boat.rescueDescription?.trim() || [boat.name, loa].filter(Boolean).join(', ')
   const lines = []
   if (type === 'mayday') {
@@ -148,7 +175,8 @@ function script({ type, nature, other, aboard, extra, lang }, boat, pos) {
   if (desc) lines.push(desc)
   if (extra?.trim()) lines.push(extra.trim())
   lines.push(it ? 'PASSO' : 'OVER')
-  return lines.filter(Boolean)
+  // tutti i numeri a cifre, come si dicono in radio (la posizione lo è già)
+  return lines.filter(Boolean).map((l) => (l === posLine ? l : sayNumbers(l, it)))
 }
 
 export function DistressPanel({ geo, mob, onMedical }) {
@@ -248,6 +276,7 @@ export function DistressPanel({ geo, mob, onMedical }) {
           </div>
         ))}
       </div>
+      {pos && <div className="font-mono text-[calc(11px*var(--fs))] text-fog">Posizione in cifre: {pos.written}</div>}
       {!gps && <div className="text-[calc(10px*var(--fs))] text-warn">GPS non disponibile: la posizione non è nel testo.</div>}
       <div className="label pt-1">Da aggiungere al testo</div>
       <label className="flex flex-col gap-0.5 text-[calc(10px*var(--fs))] text-fog">

@@ -1,4 +1,4 @@
-import { Radio, Ship, Wifi, X, Sailboat, Gauge, Activity, Upload, FileText, Trash, Type, Cable, Layers, Plus, Anchor, Hand } from 'lucide-react'
+import { Radio, Ship, Wifi, X, Sailboat, Gauge, Activity, Upload, FileText, Trash, Type, Cable, Layers, Plus, Anchor, Hand, Phone } from 'lucide-react'
 import { useState, useEffect, useRef } from 'react'
 import { useAppStore } from '../store/useAppStore.js'
 import { BOAT_LIBRARY, registerCustomPolar, listAvailablePolars } from '../routing/polarSolver.js'
@@ -427,6 +427,29 @@ export default function SettingsSheet({
               placeholder={`es. ${boat.name || 'barca a vela'}, ${boat.loaM || 12} m, scafo bianco, zattera 6 posti, EPIRB`}
               className="mb-3 w-full rounded-md border border-line bg-surface px-2 py-2 text-xs text-paper outline-none focus:border-phos"
             />
+            <div className="label pb-1">Prova chiamata (i pulsanti telefono di SOS partono da questo iPad?)</div>
+            <div className="mb-1 flex items-center gap-1.5">
+              <input
+                type="tel"
+                inputMode="tel"
+                value={boat.testPhone ?? ''}
+                onChange={(e) => setBoat({ testPhone: e.target.value })}
+                placeholder="un tuo numero"
+                className="min-w-0 flex-1 rounded-md border border-line bg-surface px-2 py-2 text-xs text-paper outline-none focus:border-phos"
+              />
+              <a
+                href={boat.testPhone ? `tel:${boat.testPhone.replace(/[^\d+]/g, '')}` : undefined}
+                aria-disabled={!boat.testPhone}
+                className={`flex flex-none items-center gap-1 rounded-md border px-3 py-2 text-[calc(10px*var(--fs))] font-semibold tracking-widest ${
+                  boat.testPhone ? 'border-phos bg-phos/10 text-phos' : 'pointer-events-none border-line text-fog'
+                }`}
+              >
+                <Phone size={12} /> CHIAMA
+              </a>
+            </div>
+            <div className="pb-3 text-[calc(9px*var(--fs))] leading-snug text-fog">
+              Stesso tipo di pulsante del 1530 e del CIRM. Il numero resta solo su questo dispositivo.
+            </div>
             <div className="label pb-1">Farmacia di bordo (per le richieste al CIRM)</div>
             <textarea
               value={boat.pharmacy ?? ''}
