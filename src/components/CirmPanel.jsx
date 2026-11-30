@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { AlertTriangle, Copy, ExternalLink, Mail, Phone, RotateCcw } from 'lucide-react'
+import { AlertTriangle, Copy, Mail, Phone, RotateCcw } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore.js'
 import { formatCoord, formatDeg } from '../lib/geo.js'
 
@@ -11,7 +11,7 @@ import { formatCoord, formatDeg } from '../lib/geo.js'
  * La scheda prepara la richiesta come la chiede il CIRM (sigla MEDRAD):
  * barca, posizione, rotta e velocità dall'app; paziente, parametri, sintomi
  * e farmaci da compilare; la farmacia di bordo dalle impostazioni. Si manda
- * per mail o si copia (messaggio, piattaforma CIRM for Privacy). Dopo il
+ * per mail o si copia (per un messaggio). Dopo il
  * primo invio, AGGIORNAMENTO rimanda solo posizione e parametri nuovi.
  *
  * I dati restano sul dispositivo (localStorage, CANCELLA li toglie): non
@@ -22,7 +22,6 @@ const CIRM_PHONE = '+390659290263'
 const CIRM_MOBILE = '+393297232798'
 const CIRM_MAIL = 'telesoccorso@cirm.it'
 const CIRM_MAIL_CC = 'medico@cirm.it'
-const CIRM_PRIVACY = 'https://cirm-for-privacy.cirmhealth.it/'
 const DRAFT_KEY = 'timone.cirm'
 
 const EMPTY = {
@@ -380,16 +379,13 @@ export default function CirmPanel({ geo, route }) {
         <button type="button" onClick={send} className={`${btn} col-span-2 border-phos bg-phos text-[#0a1620]`}>
           <Mail size={14} /> {update ? 'MANDA AGGIORNAMENTO AL CIRM' : 'MANDA LA RICHIESTA AL CIRM'}
         </button>
-        <button type="button" onClick={copy} className={`${btn} border-line text-paper`}>
+        <button type="button" onClick={copy} className={`${btn} col-span-2 border-line text-paper`}>
           <Copy size={14} /> {copied ? 'COPIATO' : 'COPIA TESTO'}
         </button>
-        <a href={CIRM_PRIVACY} target="_blank" rel="noopener" className={`${btn} border-line text-paper`}>
-          <ExternalLink size={14} /> CIRM FOR PRIVACY
-        </a>
       </div>
       <div className="text-[calc(10px*var(--fs))] leading-snug text-fog">
         La mail parte da Mail dell'iPad verso {CIRM_MAIL} (copia a {CIRM_MAIL_CC}); senza rete resta in uscita e parte appena
-        c'è campo. COPIA TESTO serve per un messaggio o per la piattaforma protetta CIRM for Privacy. I dati restano solo su
+        c'è campo. COPIA TESTO serve per mandarla con un messaggio. I dati restano solo su
         questo dispositivo.
       </div>
       <div className="flex gap-1.5 border-t border-line pt-2">
