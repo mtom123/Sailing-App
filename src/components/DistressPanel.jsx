@@ -202,7 +202,8 @@ export function script({ type, nature, other, aboard, extra, lang }, boat, pos) 
   return lines.filter(Boolean).map((l) => (l === posLine ? l : sayNumbers(l, it)))
 }
 
-export function DistressPanel({ geo, mob, onMedical }) {
+let lastPreset = null
+export function DistressPanel({ geo, mob, onMedical, preset }) {
   const boat = useAppStore((s) => s.boat)
   const [d, setD] = useState(loadDraft)
   const set = (patch) => setD((cur) => ({ ...cur, ...patch }))
@@ -214,6 +215,13 @@ export function DistressPanel({ geo, mob, onMedical }) {
     }
   }, [d])
   // Dopo un MOB la scheda propone subito "uomo a mare"
+  // Scelta dalla guida rapida: il tipo di chiamata e la sua prima voce
+  // (una volta sola: tornando sulla scheda non si cancella la scelta fatta dopo)
+  useEffect(() => {
+    if (!preset || preset === lastPreset) return
+    lastPreset = preset
+    set({ type: preset.type, nature: naturesOf(preset.type)[0].id })
+  }, [preset]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (mob) set({ type: 'mayday', nature: 'mob' })
   }, [mob?.ts]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -355,8 +363,32 @@ export default function EmergencyPanel({ geo, route, mob }) {
       // niente
     }
   }
+  const [preset, setPreset] = useState(null)
+  const go = (type) => {
+    setPreset((p) => ({ type, n: (p?.n || 0) + 1 }))
+    choose('sos')
+  }
+  // Guida rapida: chi chiamare per un problema di salute
+  const guide = [
+    ['NON URGENTE', 'febbre, ferita da medicare, dolore, dubbi su un farmaco: CIRM, per telefono o mail', 'text-phos', () => choose('cirm')],
+    ['URGENTE', 'serve aiuto per arrivare a terra o un trasbordo: PAN PAN MEDICO sul 16 o 1530', 'text-warn', () => go('medico')],
+    ['PERICOLO DI VITA', 'non respira, ha perso conoscenza, emorragia che non si ferma: MAYDAY', 'text-danger', () => go('mayday')],
+  ]
   return (
     <div>
+      <div className="flex flex-col gap-1 border-b border-line px-3 py-2">
+        <div className="label">Problema di salute: chi chiamare</div>
+        {guide.map(([label, text, color, onClick]) => (
+          <button key={label} type="button" onClick={onClick} className="flex items-start gap-2 rounded-md px-1 py-1 text-left active:bg-raised">
+            <span className={`w-[calc(92px*var(--fs))] flex-none text-[calc(10px*var(--fs))] font-bold ${color}`}>{label}</span>
+            <span className="min-w-0 flex-1 text-[calc(10px*var(--fs))] leading-snug text-paper">{text}</span>
+          </button>
+        ))}
+        <div className="text-[calc(9px*var(--fs))] leading-snug text-fog">
+          Se serve, il medico del CIRM attiva lui la Guardia Costiera. Senza campo, il CIRM si raggiunge via radio dalle stazioni
+          costiere chiedendo MEDRAD.
+        </div>
+      </div>
       <div className="grid grid-cols-2 border-b border-line">
         {[
           ['sos', 'SOCCORSO · 1530'],
@@ -372,7 +404,7 @@ export default function EmergencyPanel({ geo, route, mob }) {
           </button>
         ))}
       </div>
-      {tab === 'sos' ? <DistressPanel geo={geo} mob={mob} onMedical={() => choose('cirm')} /> : <CirmPanel geo={geo} route={route} onSos={() => choose('sos')} />}
+      {tab === 'sos' ? <DistressPanel geo={geo} mob={mob} preset={preset} onMedical={() => choose('cirm')} /> : <CirmPanel geo={geo} route={route} onSos={() => choose('sos')} />}
     </div>
   )
 }
