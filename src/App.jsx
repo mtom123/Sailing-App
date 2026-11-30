@@ -10,6 +10,7 @@ import MarksPanel from './components/MarksPanel.jsx'
 import SightingsPanel from './components/SightingsPanel.jsx'
 import AnchoragePanel from './components/AnchoragePanel.jsx'
 import SettingsSheet from './components/SettingsSheet.jsx'
+import CirmPanel from './components/CirmPanel.jsx'
 import TrackPanel from './components/TrackPanel.jsx'
 import { useAppStore } from './store/useAppStore.js'
 import { registerCustomPolar } from './routing/polarSolver.js'
@@ -850,6 +851,7 @@ export default function App() {
               {activeDrawer === 'race' && <RacePanel geo={geo} ideal={raceIdeal} />}
               {activeDrawer === 'marks' && <MarksPanel geo={geo} depthLive={depthLive} draftM={boat.draftM ?? 1.9} />}
               {activeDrawer === 'sightings' && <SightingsPanel geo={geo} depthLive={depthLive} draftM={boat.draftM ?? 1.9} />}
+              {activeDrawer === 'medical' && <CirmPanel geo={geo} route={route} />}
             </div>
           </div>
         )}

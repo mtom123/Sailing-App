@@ -1,0 +1,407 @@
+import { useEffect, useState } from 'react'
+import { AlertTriangle, Copy, ExternalLink, Mail, Phone, RotateCcw } from 'lucide-react'
+import { useAppStore } from '../store/useAppStore.js'
+import { formatCoord, formatDeg } from '../lib/geo.js'
+
+/*
+ * Assistenza medica dal CIRM (Centro Internazionale Radio Medico, Roma):
+ * medici di guardia H24, gratis, per tutte le barche, diporto compreso.
+ * https://www.cirm-tmas.it
+ *
+ * La scheda prepara la richiesta come la chiede il CIRM (sigla MEDRAD):
+ * barca, posizione, rotta e velocità dall'app; paziente, parametri, sintomi
+ * e farmaci da compilare; la farmacia di bordo dalle impostazioni. Si manda
+ * per mail o si copia (messaggio, piattaforma CIRM for Privacy). Dopo il
+ * primo invio, AGGIORNAMENTO rimanda solo posizione e parametri nuovi.
+ *
+ * I dati restano sul dispositivo (localStorage, CANCELLA li toglie): non
+ * vanno nel codice né su un server. Pericolo di vita: prima VHF 16 / 1530.
+ */
+
+const CIRM_PHONE = '+390659290263'
+const CIRM_MOBILE = '+393297232798'
+const CIRM_MAIL = 'telesoccorso@cirm.it'
+const CIRM_MAIL_CC = 'medico@cirm.it'
+const CIRM_PRIVACY = 'https://cirm-for-privacy.cirmhealth.it/'
+const DRAFT_KEY = 'timone.cirm'
+
+const EMPTY = {
+  from: '',
+  to: '',
+  eta: '',
+  aboard: '',
+  phone: '',
+  age: '',
+  sex: '',
+  nationality: '',
+  role: '',
+  weight: '',
+  breath: '',
+  pulse: '',
+  temp: '',
+  bpHigh: '',
+  bpLow: '',
+  spo2: '',
+  conscious: '',
+  kind: 'malattia',
+  symptoms: '',
+  accident: '',
+  history: '',
+  given: '',
+  evolution: '',
+  sentAt: null,
+}
+
+function loadDraft() {
+  try {
+    return { ...EMPTY, ...JSON.parse(localStorage.getItem(DRAFT_KEY)) }
+  } catch {
+    return { ...EMPTY }
+  }
+}
+
+const fmtTime = (d) => d.toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+const fmtUtc = (d) => `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text)
+  } catch {
+    const field = document.createElement('textarea')
+    field.value = text
+    document.body.appendChild(field)
+    field.select()
+    document.execCommand('copy')
+    field.remove()
+  }
+}
+
+// Righe solo se c'è qualcosa da dire
+const line = (label, value, unit = '') => (value !== '' && value != null ? `${label}: ${value}${unit}` : null)
+
+function vitals(d, now) {
+  const bp = d.bpHigh || d.bpLow ? `${d.bpHigh || '?'}/${d.bpLow || '?'} mmHg` : ''
+  return [
+    `PARAMETRI (ore ${now.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}, ${fmtUtc(now)})`,
+    line('Respiro', d.breath, ' atti/min'),
+    line('Polso', d.pulse, ' battiti/min'),
+    line('Temperatura', d.temp, ' °C'),
+    line('Pressione', bp),
+    line('Saturazione', d.spo2, ' %'),
+    line('Coscienza', d.conscious),
+  ]
+}
+
+function position(geo, boat, now) {
+  const gps = geo.lat != null && !geo.error
+  return [
+    `Data e ora: ${fmtTime(now)} (${fmtUtc(now)})`,
+    gps ? `Posizione: ${formatCoord(geo.lat, true)} ${formatCoord(geo.lon, false)}` : 'Posizione: GPS non disponibile',
+    gps && geo.cog != null && geo.sog != null ? `Rotta ${formatDeg(geo.cog)}° · velocità ${geo.sog.toFixed(1).replace('.', ',')} nodi` : null,
+  ]
+}
+
+function requestText(d, geo, boat, now) {
+  const name = (boat.vesselName || 'senza nome').toUpperCase()
+  const lines = [
+    'MEDRAD – RICHIESTA DI ASSISTENZA MEDICA',
+    '',
+    `Barca da diporto "${name}"${boat.callSign ? ` · nominativo radio ${boat.callSign.toUpperCase()}` : ''}${boat.mmsi ? ` · MMSI ${boat.mmsi}` : ''}`,
+    ...position(geo, boat, now),
+    line('Porto di partenza', d.from),
+    line('Destinazione', d.to),
+    line('Arrivo previsto', d.eta),
+    line('Persone a bordo', d.aboard),
+    line('Telefono a bordo per richiamarci', d.phone),
+    '',
+    'PAZIENTE',
+    line('Età', d.age, ' anni'),
+    line('Sesso', d.sex),
+    line('Nazionalità', d.nationality),
+    line('Ruolo a bordo', d.role),
+    line('Peso', d.weight, ' kg'),
+    '',
+    ...vitals(d, now),
+    '',
+    `PROBLEMA: ${d.kind}`,
+    line('Sintomi, dolori (dove, che tipo, da quando)', d.symptoms),
+    d.kind === 'infortunio' ? line('Come e dove è successo', d.accident) : null,
+    line('Precedenti clinici, allergie, terapie in corso', d.history),
+    line('Farmaci già somministrati (quale, quanto, a che ora)', d.given),
+    '',
+    'FARMACIA DI BORDO',
+    boat.pharmacy?.trim() || '(non indicata)',
+  ]
+  return lines.filter((l) => l != null).join('\r\n')
+}
+
+function updateText(d, geo, boat, now) {
+  const name = (boat.vesselName || 'senza nome').toUpperCase()
+  const lines = [
+    `MEDRAD – AGGIORNAMENTO – barca da diporto "${name}"${boat.callSign ? ` (${boat.callSign.toUpperCase()})` : ''}`,
+    d.sentAt ? `Prima richiesta: ${fmtTime(new Date(d.sentAt))}` : null,
+    '',
+    ...position(geo, boat, now),
+    '',
+    ...vitals(d, now),
+    '',
+    line('Andamento', d.evolution),
+    line('Farmaci somministrati', d.given),
+    line('Telefono a bordo', d.phone),
+  ]
+  return lines.filter((l) => l != null).join('\r\n')
+}
+
+const mailto = (subject, body) =>
+  `mailto:${CIRM_MAIL}?cc=${encodeURIComponent(CIRM_MAIL_CC)}&subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
+
+const input = 'w-full min-w-0 rounded-md border border-line bg-surface px-2 py-1.5 text-xs text-paper outline-none focus:border-phos'
+
+function Field({ label, children, className = '' }) {
+  return (
+    <label className={`flex min-w-0 flex-col gap-0.5 text-[calc(10px*var(--fs))] text-fog ${className}`}>
+      {label}
+      {children}
+    </label>
+  )
+}
+
+export default function CirmPanel({ geo, route }) {
+  const boat = useAppStore((s) => s.boat)
+  const [d, setD] = useState(loadDraft)
+  const [copied, setCopied] = useState(false)
+  const set = (patch) => setD((cur) => ({ ...cur, ...patch }))
+
+  // La bozza resta sul dispositivo: se l'app si chiude a metà, si riprende da qui
+  useEffect(() => {
+    try {
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(d))
+    } catch {
+      // spazio pieno o archiviazione bloccata: si continua senza salvare
+    }
+  }, [d])
+
+  // Destinazione e arrivo dalla rotta, se c'è e i campi sono vuoti
+  useEffect(() => {
+    const patch = {}
+    if (!d.to && route?.routeName && route.waypoints?.length > 1) patch.to = route.routeName
+    if (!d.eta && route?.nav?.etaMs) patch.eta = fmtTime(new Date(route.nav.etaMs))
+    if (Object.keys(patch).length) set(patch)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- solo all'apertura
+  }, [])
+
+  const now = new Date()
+  const update = !!d.sentAt
+  const subject = update
+    ? `MEDRAD aggiornamento - ${(boat.vesselName || 'barca da diporto').toUpperCase()}`
+    : `MEDRAD - ${(boat.vesselName || 'barca da diporto').toUpperCase()}${geo.lat != null ? ` - ${formatCoord(geo.lat, true)} ${formatCoord(geo.lon, false)}` : ''}`
+  const text = update ? updateText(d, geo, boat, now) : requestText(d, geo, boat, now)
+
+  const send = () => {
+    window.location.href = mailto(subject, text)
+    if (!update) set({ sentAt: Date.now() })
+  }
+  const copy = async () => {
+    // Copiare non vuol dire aver mandato: si resta sulla richiesta completa
+    await copyText(text)
+    setCopied(true)
+    setTimeout(() => setCopied(false), 2000)
+  }
+  const clear = () => {
+    if (!window.confirm('Cancellare tutti i dati del paziente da questo dispositivo?')) return
+    setD({ ...EMPTY })
+  }
+
+  const btn = 'touch flex items-center justify-center gap-1.5 rounded-md border px-2 py-2.5 text-[calc(11px*var(--fs))] font-bold tracking-wider'
+  return (
+    <div className="flex flex-col gap-2.5 p-3">
+      {/* Prima di tutto: un pericolo di vita è un'emergenza in mare */}
+      <div className="rounded-md border border-danger bg-danger/15 p-2.5 text-[calc(11px*var(--fs))] leading-snug text-paper">
+        <div className="flex items-center gap-1.5 font-bold text-danger">
+          <AlertTriangle size={14} /> PERICOLO DI VITA
+        </div>
+        Prima MAYDAY (o PAN PAN MEDICO) sul canale VHF 16, o la Guardia Costiera al 1530: coordina soccorsi ed
+        evacuazioni. Il CIRM dà il consiglio medico.
+        <a href="tel:1530" className={`${btn} mt-2 border-danger bg-danger text-white`}>
+          <Phone size={14} /> CHIAMA 1530 GUARDIA COSTIERA
+        </a>
+      </div>
+
+      <div>
+        <div className="text-[calc(13px*var(--fs))] font-bold text-paper">CIRM · Centro Internazionale Radio Medico</div>
+        <div className="text-[calc(10px*var(--fs))] leading-snug text-fog">
+          Medici di guardia 24 ore su 24, gratis, anche per il diporto. Chiamali prima di dare qualunque farmaco.
+        </div>
+        <div className="mt-2 grid grid-cols-2 gap-1.5">
+          <a href={`tel:${CIRM_PHONE}`} className={`${btn} border-phos bg-phos/15 text-phos`}>
+            <Phone size={14} /> 06 5929 0263
+          </a>
+          <a href={`tel:${CIRM_MOBILE}`} className={`${btn} border-phos bg-phos/15 text-phos`}>
+            <Phone size={14} /> 329 723 2798
+          </a>
+        </div>
+      </div>
+
+      <div className="label pt-1">Barca e navigazione</div>
+      <div className="rounded-md border border-line bg-panel px-2 py-1.5 font-mono text-[calc(11px*var(--fs))] leading-snug text-paper">
+        <div>
+          {(boat.vesselName || 'Nome della barca: nelle impostazioni').toUpperCase()}
+          {boat.callSign ? ` · ${boat.callSign.toUpperCase()}` : ''}
+        </div>
+        {geo.lat != null && !geo.error ? (
+          <div>
+            {formatCoord(geo.lat, true)} {formatCoord(geo.lon, false)}
+            {geo.cog != null && geo.sog != null ? ` · ${formatDeg(geo.cog)}° ${geo.sog.toFixed(1)} kn` : ''}
+          </div>
+        ) : (
+          <div className="text-warn">GPS non disponibile: la posizione va detta a voce</div>
+        )}
+      </div>
+      <div className="grid grid-cols-2 gap-1.5">
+        <Field label="Partenza">
+          <input className={input} value={d.from} onChange={(e) => set({ from: e.target.value })} />
+        </Field>
+        <Field label="Destinazione">
+          <input className={input} value={d.to} onChange={(e) => set({ to: e.target.value })} />
+        </Field>
+        <Field label="Arrivo previsto">
+          <input className={input} value={d.eta} onChange={(e) => set({ eta: e.target.value })} />
+        </Field>
+        <Field label="Persone a bordo">
+          <input className={input} inputMode="numeric" value={d.aboard} onChange={(e) => set({ aboard: e.target.value })} />
+        </Field>
+        <Field label="Telefono a bordo per richiamarvi" className="col-span-2">
+          <input className={input} inputMode="tel" value={d.phone} onChange={(e) => set({ phone: e.target.value })} />
+        </Field>
+      </div>
+
+      <div className="label pt-1">Paziente</div>
+      <div className="grid grid-cols-3 gap-1.5">
+        <Field label="Età">
+          <input className={input} inputMode="numeric" value={d.age} onChange={(e) => set({ age: e.target.value })} />
+        </Field>
+        <Field label="Sesso">
+          <select className={input} value={d.sex} onChange={(e) => set({ sex: e.target.value })}>
+            <option value="" />
+            <option>maschio</option>
+            <option>femmina</option>
+          </select>
+        </Field>
+        <Field label="Peso (kg)">
+          <input className={input} inputMode="numeric" value={d.weight} onChange={(e) => set({ weight: e.target.value })} />
+        </Field>
+        <Field label="Nazionalità" className="col-span-2">
+          <input className={input} value={d.nationality} onChange={(e) => set({ nationality: e.target.value })} />
+        </Field>
+        <Field label="Ruolo">
+          <input className={input} placeholder="skipper, ospite…" value={d.role} onChange={(e) => set({ role: e.target.value })} />
+        </Field>
+      </div>
+
+      <div className="label pt-1">Parametri, misurati adesso</div>
+      <div className="grid grid-cols-3 gap-1.5">
+        <Field label="Respiro /min">
+          <input className={input} inputMode="numeric" value={d.breath} onChange={(e) => set({ breath: e.target.value })} />
+        </Field>
+        <Field label="Polso /min">
+          <input className={input} inputMode="numeric" value={d.pulse} onChange={(e) => set({ pulse: e.target.value })} />
+        </Field>
+        <Field label="Temperatura °C">
+          <input className={input} inputMode="decimal" value={d.temp} onChange={(e) => set({ temp: e.target.value })} />
+        </Field>
+        <Field label="Pressione max">
+          <input className={input} inputMode="numeric" value={d.bpHigh} onChange={(e) => set({ bpHigh: e.target.value })} />
+        </Field>
+        <Field label="Pressione min">
+          <input className={input} inputMode="numeric" value={d.bpLow} onChange={(e) => set({ bpLow: e.target.value })} />
+        </Field>
+        <Field label="Saturazione %">
+          <input className={input} inputMode="numeric" value={d.spo2} onChange={(e) => set({ spo2: e.target.value })} />
+        </Field>
+        <Field label="Coscienza" className="col-span-3">
+          <select className={input} value={d.conscious} onChange={(e) => set({ conscious: e.target.value })}>
+            <option value="" />
+            <option>sveglio e orientato</option>
+            <option>confuso</option>
+            <option>risponde solo se chiamato</option>
+            <option>risponde solo al dolore</option>
+            <option>non risponde</option>
+          </select>
+        </Field>
+      </div>
+
+      {update ? (
+        <Field label="Come sta adesso (andamento dall'ultima comunicazione)">
+          <textarea className={input} rows={3} value={d.evolution} onChange={(e) => set({ evolution: e.target.value })} />
+        </Field>
+      ) : (
+        <>
+          <div className="label pt-1">Il problema</div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {['malattia', 'infortunio'].map((k) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => set({ kind: k })}
+                className={`${btn} ${d.kind === k ? 'border-phos bg-phos/15 text-phos' : 'border-line text-fog'}`}
+              >
+                {k.toUpperCase()}
+              </button>
+            ))}
+          </div>
+          <Field label="Sintomi e dolori: dove, che tipo, da quando">
+            <textarea className={input} rows={3} value={d.symptoms} onChange={(e) => set({ symptoms: e.target.value })} />
+          </Field>
+          {d.kind === 'infortunio' && (
+            <Field label="Come e dove è successo">
+              <textarea className={input} rows={2} value={d.accident} onChange={(e) => set({ accident: e.target.value })} />
+            </Field>
+          )}
+          <Field label="Precedenti clinici, allergie, terapie in corso">
+            <textarea className={input} rows={2} value={d.history} onChange={(e) => set({ history: e.target.value })} />
+          </Field>
+        </>
+      )}
+      <Field label="Farmaci già dati: quale, quanto, a che ora">
+        <textarea className={input} rows={2} value={d.given} onChange={(e) => set({ given: e.target.value })} />
+      </Field>
+      {!update && (
+        <div className="text-[calc(10px*var(--fs))] leading-snug text-fog">
+          Farmacia di bordo:{' '}
+          {boat.pharmacy?.trim() ? (
+            <span className="text-paper">{boat.pharmacy.trim().split('\n').length} voci dalle impostazioni, vanno nella richiesta</span>
+          ) : (
+            <span className="text-warn">non indicata. Scrivila una volta in Impostazioni → Configurazione barca</span>
+          )}
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 gap-1.5 pt-1">
+        <button type="button" onClick={send} className={`${btn} col-span-2 border-phos bg-phos text-[#0a1620]`}>
+          <Mail size={14} /> {update ? 'MANDA AGGIORNAMENTO AL CIRM' : 'MANDA LA RICHIESTA AL CIRM'}
+        </button>
+        <button type="button" onClick={copy} className={`${btn} border-line text-paper`}>
+          <Copy size={14} /> {copied ? 'COPIATO' : 'COPIA TESTO'}
+        </button>
+        <a href={CIRM_PRIVACY} target="_blank" rel="noopener" className={`${btn} border-line text-paper`}>
+          <ExternalLink size={14} /> CIRM FOR PRIVACY
+        </a>
+      </div>
+      <div className="text-[calc(10px*var(--fs))] leading-snug text-fog">
+        La mail parte da Mail dell'iPad verso {CIRM_MAIL} (copia a {CIRM_MAIL_CC}); senza rete resta in uscita e parte appena
+        c'è campo. COPIA TESTO serve per un messaggio o per la piattaforma protetta CIRM for Privacy. I dati restano solo su
+        questo dispositivo.
+      </div>
+      <div className="flex gap-1.5 border-t border-line pt-2">
+        {update && (
+          <button type="button" onClick={() => set({ sentAt: null })} className={`${btn} flex-1 border-line text-fog`}>
+            <RotateCcw size={13} /> RICHIESTA COMPLETA
+          </button>
+        )}
+        <button type="button" onClick={clear} className={`${btn} flex-1 border-line text-fog`}>
+          CANCELLA DATI
+        </button>
+      </div>
+    </div>
+  )
+}

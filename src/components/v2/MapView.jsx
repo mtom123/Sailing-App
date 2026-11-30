@@ -56,6 +56,7 @@ import {
   Layers,
   Search,
   LifeBuoy,
+  Cross,
   Moon,
   Navigation2,
   Settings,
@@ -1833,6 +1834,18 @@ export default function MapView({
         >
           <LifeBuoy size={17} />
           <span className="text-[10px] font-extrabold leading-none tracking-wider">MOB</span>
+        </button>
+        {/* Assistenza medica (CIRM), subito sotto: bordo rosso, non pieno, per non confonderlo col MOB */}
+        <button
+          type="button"
+          title="Assistenza medica: CIRM e Guardia Costiera"
+          onClick={() => setActiveDrawer(activeDrawer === 'medical' ? null : 'medical')}
+          className={`touch mr-3 flex h-11 w-11 flex-col items-center justify-center gap-0.5 rounded-lg border-2 border-[#D32F2F] text-[#D32F2F] transition-transform active:scale-95 ${
+            activeDrawer === 'medical' ? 'bg-[#D32F2F]/25' : 'glass'
+          }`}
+        >
+          <Cross size={15} strokeWidth={3} />
+          <span className="text-[9px] font-extrabold leading-none tracking-wider">MED</span>
         </button>
         <div className="mr-3 flex flex-col gap-2">
         <MapButton title="Cerca località o coordinate" active={searchOpen} onClick={() => setSearchOpen(!searchOpen)}>
