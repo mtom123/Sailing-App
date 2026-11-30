@@ -8,7 +8,8 @@ import CirmPanel from './CirmPanel.jsx'
  * Chiamata di soccorso: il testo da leggere alla radio (VHF 16) o al
  * telefono (1530), già compilato con barca, nominativo, MMSI e posizione GPS
  * aggiornata. MAYDAY (pericolo grave e imminente), PAN PAN (urgenza), PAN PAN
- * MEDICO (malato o ferito: poi la scheda CIRM). In italiano o in inglese,
+ * MEDICO (malato o ferito: poi la scheda CIRM), SÉCURITÉ (avvisi per la
+ * sicurezza della navigazione). In italiano o in inglese,
  * con il nominativo compitato nell'alfabeto fonetico.
  *
  * La Guardia Costiera prende i soccorsi solo a voce o col DSC: niente mail.
@@ -44,12 +45,26 @@ const NATURES = [
   { id: 'aground', it: 'incagliati', en: 'aground', type: 'panpan' },
   { id: 'adrift', it: 'avaria a motore e timone, alla deriva', en: 'engine and steering failure, adrift', type: 'panpan' },
   { id: 'other', it: '', en: '', type: 'panpan' },
+  // Sécurité: avvisi per la sicurezza della navigazione
+  { id: 'debris', it: 'container o tronco alla deriva', en: 'floating container or log adrift', type: 'securite' },
+  { id: 'mark', it: 'segnale o boa spento o fuori posto', en: 'navigation mark unlit or out of position', type: 'securite' },
+  { id: 'derelict', it: 'barca abbandonata alla deriva', en: 'abandoned boat adrift', type: 'securite' },
+  { id: 'nets', it: 'reti o attrezzi da pesca in mare', en: 'fishing nets or gear in the water', type: 'securite' },
+  { id: 'restricted', it: 'navighiamo con manovrabilità limitata', en: 'restricted in our ability to manoeuvre', type: 'securite' },
 ]
+// Gruppo delle nature per tipo di chiamata: soccorso e urgenza, oppure sicurezza
+const natureGroup = (type) => (type === 'securite' ? 'securite' : 'help')
+const groupOf = (n) => (n.type === 'securite' ? 'securite' : 'help')
 
 const TYPES = [
   { id: 'mayday', label: 'MAYDAY', hint: 'pericolo grave e imminente per persone o barca' },
   { id: 'panpan', label: 'PAN PAN', hint: 'urgenza, senza pericolo immediato' },
   { id: 'medico', label: 'PAN PAN MEDICO', hint: 'malato o ferito a bordo' },
+  {
+    id: 'securite',
+    label: 'SÉCURITÉ',
+    hint: 'avviso per la sicurezza della navigazione: ostacoli, segnali, meteo. Si annuncia sul 16; se il messaggio è lungo si indica un canale di lavoro e lo si legge lì',
+  },
 ]
 
 const DRAFT_KEY = 'timone.sos'
@@ -81,7 +96,7 @@ function script({ type, nature, other, aboard, extra, lang }, boat, pos) {
   const mmsi = boat.mmsi ? `MMSI ${digits(boat.mmsi)}` : null
   const n = NATURES.find((x) => x.id === nature) || NATURES[0]
   const what = (nature === 'other' ? other : it ? n.it : n.en) || (it ? '(natura del pericolo)' : '(nature of distress)')
-  const signal = type === 'mayday' ? 'MAYDAY' : type === 'medico' ? 'PAN PAN MEDICO' : 'PAN PAN'
+  const signal = type === 'mayday' ? 'MAYDAY' : type === 'medico' ? 'PAN PAN MEDICO' : type === 'securite' ? 'SÉCURITÉ' : 'PAN PAN'
   const posLine = pos
     ? `${it ? 'POSIZIONE' : 'MY POSITION'} ${pos}`
     : it
@@ -99,6 +114,19 @@ function script({ type, nature, other, aboard, extra, lang }, boat, pos) {
         : it
           ? 'Richiediamo assistenza'
           : 'I require assistance'
+  // Sécurité: chi siamo, l'avviso, dove; niente richiesta di assistenza
+  if (type === 'securite') {
+    return [
+      `${signal} ${signal} ${signal}`,
+      it ? 'A TUTTE LE STAZIONI, A TUTTE LE STAZIONI, A TUTTE LE STAZIONI' : 'ALL STATIONS ALL STATIONS ALL STATIONS',
+      `${it ? 'QUI' : 'THIS IS'} ${kind} ${name} ${name} ${name}`,
+      [cs, mmsi].filter(Boolean).join(', '),
+      what.toUpperCase(),
+      pos ? `${it ? 'IN POSIZIONE' : 'IN POSITION'} ${pos}` : it ? 'IN POSIZIONE: (dove, rilevamento e distanza da un punto noto)' : 'IN POSITION: (bearing and distance from a known point)',
+      extra?.trim() || null,
+      it ? 'PASSO E CHIUDO' : 'OUT',
+    ].filter(Boolean)
+  }
   const loa = boat.loaM ? `${String(boat.loaM).replace('.', it ? ',' : '.')} m` : null
   const desc = boat.rescueDescription?.trim() || [boat.name, loa].filter(Boolean).join(', ')
   const lines = []
@@ -163,12 +191,16 @@ export function DistressPanel({ geo, mob, onMedical }) {
         </span>
       </div>
 
-      <div className="grid grid-cols-3 gap-1.5">
+      <div className="grid grid-cols-2 gap-1.5">
         {TYPES.map((t) => (
           <button
             key={t.id}
             type="button"
-            onClick={() => set({ type: t.id, ...(t.id === 'medico' ? { nature: 'medical' } : {}) })}
+            onClick={() => {
+              const keep = NATURES.find((n) => n.id === d.nature && n.id !== 'other' && groupOf(n) === natureGroup(t.id))
+              const first = NATURES.find((n) => n.id !== 'other' && groupOf(n) === natureGroup(t.id))
+              set({ type: t.id, nature: t.id === 'medico' ? 'medical' : keep ? d.nature : d.nature === 'other' ? 'other' : first.id })
+            }}
             className={`${btn} px-1 ${d.type === t.id ? 'border-danger bg-danger/20 text-danger' : 'border-line text-fog'}`}
           >
             {t.label}
@@ -179,11 +211,11 @@ export function DistressPanel({ geo, mob, onMedical }) {
 
       <div className="label pt-1">Cosa succede</div>
       <div className="grid grid-cols-2 gap-1.5">
-        {NATURES.filter((n) => n.id !== 'other').map((n) => (
+        {NATURES.filter((n) => n.id !== 'other' && groupOf(n) === natureGroup(d.type)).map((n) => (
           <button
             key={n.id}
             type="button"
-            onClick={() => set({ nature: n.id, type: n.type })}
+            onClick={() => set({ nature: n.id, type: d.type === 'securite' ? 'securite' : n.type })}
             className={`${btn} px-1 text-[calc(10px*var(--fs))] ${d.nature === n.id ? 'border-phos bg-phos/15 text-phos' : 'border-line text-paper'}`}
           >
             {n.it}
