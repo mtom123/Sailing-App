@@ -47,28 +47,45 @@ const sayNumbers = (text, it) =>
       .join(it ? ' virgola ' : ' decimal ')
   )
 
-// Natura del pericolo: testo italiano e inglese, tipo di chiamata suggerito
+// Cosa succede, per tipo di chiamata: testo italiano e inglese
 const NATURES = [
+  // MAYDAY: pericolo grave e imminente
   { id: 'fire', it: 'incendio a bordo', en: 'fire on board', type: 'mayday' },
   { id: 'flooding', it: 'imbarchiamo acqua', en: 'taking water', type: 'mayday' },
   { id: 'sinking', it: 'stiamo affondando', en: 'sinking', type: 'mayday' },
   { id: 'mob', it: 'uomo a mare', en: 'man overboard', type: 'mayday' },
   { id: 'capsized', it: 'barca capovolta', en: 'capsized', type: 'mayday' },
-  { id: 'collision', it: 'collisione', en: 'collision', type: 'mayday' },
-  { id: 'medical', it: 'persona malata o ferita grave', en: 'seriously ill or injured person', type: 'medico' },
-  { id: 'aground', it: 'incagliati', en: 'aground', type: 'panpan' },
-  { id: 'adrift', it: 'avaria a motore e timone, alla deriva', en: 'engine and steering failure, adrift', type: 'panpan' },
-  { id: 'other', it: '', en: '', type: 'panpan' },
-  // Sécurité: avvisi per la sicurezza della navigazione
+  { id: 'collision', it: 'collisione con danni gravi', en: 'collision with serious damage', type: 'mayday' },
+  { id: 'abandon', it: 'abbandoniamo la barca', en: 'abandoning the vessel', type: 'mayday' },
+  { id: 'lifethreat', it: 'persona in pericolo di vita', en: 'person in danger of life', type: 'mayday' },
+  // PAN PAN: urgenza, senza pericolo immediato
+  { id: 'engine', it: 'avaria al motore', en: 'engine failure', type: 'panpan' },
+  { id: 'steering', it: 'avaria al timone', en: 'steering failure', type: 'panpan' },
+  { id: 'dismasted', it: 'disalberati', en: 'dismasted', type: 'panpan' },
+  { id: 'propeller', it: "cima nell'elica", en: 'rope around the propeller', type: 'panpan' },
+  { id: 'adrift', it: 'alla deriva senza propulsione', en: 'adrift without propulsion', type: 'panpan' },
+  { id: 'aground', it: 'incagliati, senza pericolo immediato', en: 'aground, no immediate danger', type: 'panpan' },
+  { id: 'fuel', it: 'senza carburante', en: 'out of fuel', type: 'panpan' },
+  { id: 'towing', it: 'chiediamo un rimorchio', en: 'requesting a tow', type: 'panpan' },
+  // PAN PAN MEDICO: malato o ferito a bordo
+  { id: 'injury', it: 'persona ferita, trauma', en: 'injured person, trauma', type: 'medico' },
+  { id: 'bleeding', it: 'emorragia', en: 'heavy bleeding', type: 'medico' },
+  { id: 'chest', it: 'dolore al petto', en: 'chest pain', type: 'medico' },
+  { id: 'breathing', it: 'difficoltà a respirare', en: 'breathing difficulty', type: 'medico' },
+  { id: 'unconscious', it: 'persona che ha perso conoscenza', en: 'unconscious person', type: 'medico' },
+  { id: 'hypothermia', it: 'ipotermia', en: 'hypothermia', type: 'medico' },
+  { id: 'burn', it: 'ustione', en: 'burn injury', type: 'medico' },
+  { id: 'allergy', it: 'reazione allergica grave', en: 'severe allergic reaction', type: 'medico' },
+  // SÉCURITÉ: avvisi per la sicurezza della navigazione
   { id: 'debris', it: 'container o tronco alla deriva', en: 'floating container or log adrift', type: 'securite' },
   { id: 'mark', it: 'segnale o boa spento o fuori posto', en: 'navigation mark unlit or out of position', type: 'securite' },
   { id: 'derelict', it: 'barca abbandonata alla deriva', en: 'abandoned boat adrift', type: 'securite' },
   { id: 'nets', it: 'reti o attrezzi da pesca in mare', en: 'fishing nets or gear in the water', type: 'securite' },
+  { id: 'shoal', it: 'secca o scoglio non segnalato', en: 'uncharted shoal or rock', type: 'securite' },
   { id: 'restricted', it: 'navighiamo con manovrabilità limitata', en: 'restricted in our ability to manoeuvre', type: 'securite' },
+  { id: 'other', it: '', en: '', type: null }, // testo libero, vale per tutti
 ]
-// Gruppo delle nature per tipo di chiamata: soccorso e urgenza, oppure sicurezza
-const natureGroup = (type) => (type === 'securite' ? 'securite' : 'help')
-const groupOf = (n) => (n.type === 'securite' ? 'securite' : 'help')
+const naturesOf = (type) => NATURES.filter((n) => n.type === type)
 
 const TYPES = [
   { id: 'mayday', label: 'MAYDAY', hint: 'pericolo grave e imminente per persone o barca' },
@@ -83,11 +100,17 @@ const TYPES = [
 
 const DRAFT_KEY = 'timone.sos'
 function loadDraft() {
+  const base = { type: 'mayday', nature: 'fire', other: '', aboard: '', extra: '', lang: 'it' }
+  let d = base
   try {
-    return { type: 'mayday', nature: 'fire', other: '', aboard: '', extra: '', lang: 'it', ...JSON.parse(localStorage.getItem(DRAFT_KEY)) }
+    d = { ...base, ...JSON.parse(localStorage.getItem(DRAFT_KEY)) }
   } catch {
-    return { type: 'mayday', nature: 'fire', other: '', aboard: '', extra: '', lang: 'it' }
+    // bozza illeggibile: si riparte
   }
+  // voce di una versione precedente o di un altro tipo: la prima del tipo
+  if (!TYPES.some((t) => t.id === d.type)) d.type = 'mayday'
+  if (d.nature !== 'other' && !naturesOf(d.type).some((n) => n.id === d.nature)) d.nature = naturesOf(d.type)[0].id
+  return d
 }
 
 // Posizione detta in radio, a cifre: gradi (2 per la latitudine, 3 per la
@@ -225,9 +248,9 @@ export function DistressPanel({ geo, mob, onMedical }) {
             key={t.id}
             type="button"
             onClick={() => {
-              const keep = NATURES.find((n) => n.id === d.nature && n.id !== 'other' && groupOf(n) === natureGroup(t.id))
-              const first = NATURES.find((n) => n.id !== 'other' && groupOf(n) === natureGroup(t.id))
-              set({ type: t.id, nature: t.id === 'medico' ? 'medical' : keep ? d.nature : d.nature === 'other' ? 'other' : first.id })
+              // Si tiene la voce se è dello stesso tipo, sennò la prima del tipo
+              const keep = d.nature === 'other' || naturesOf(t.id).some((n) => n.id === d.nature)
+              set({ type: t.id, nature: keep ? d.nature : naturesOf(t.id)[0].id })
             }}
             className={`${btn} px-1 ${d.type === t.id ? 'border-danger bg-danger/20 text-danger' : 'border-line text-fog'}`}
           >
@@ -239,11 +262,11 @@ export function DistressPanel({ geo, mob, onMedical }) {
 
       <div className="label pt-1">Cosa succede</div>
       <div className="grid grid-cols-2 gap-1.5">
-        {NATURES.filter((n) => n.id !== 'other' && groupOf(n) === natureGroup(d.type)).map((n) => (
+        {naturesOf(d.type).map((n) => (
           <button
             key={n.id}
             type="button"
-            onClick={() => set({ nature: n.id, type: d.type === 'securite' ? 'securite' : n.type })}
+            onClick={() => set({ nature: n.id })}
             className={`${btn} px-1 text-[calc(10px*var(--fs))] ${d.nature === n.id ? 'border-phos bg-phos/15 text-phos' : 'border-line text-paper'}`}
           >
             {n.it}
