@@ -419,6 +419,14 @@ export default function SettingsSheet({
             <div className="whitespace-pre-line pb-3 text-[calc(9px*var(--fs))] text-fog">
               {`Con COPIA:\n${boat.vesselName ? `SAIL BOAT "${boat.vesselName.toUpperCase()}"\n` : ''}POSITION: 44°16.002' N 009°23.700' E${boat.callSign ? `\nCALL SIGN: ${boat.callSign.toUpperCase()}` : ''}${boat.mmsi ? `\nMMSI: ${boat.mmsi}` : ''}`}
             </div>
+            <div className="label pb-1">Descrizione per i soccorsi (letta nei MAYDAY e PAN PAN)</div>
+            <input
+              type="text"
+              value={boat.rescueDescription ?? ''}
+              onChange={(e) => setBoat({ rescueDescription: e.target.value })}
+              placeholder={`es. ${boat.name || 'barca a vela'}, ${boat.loaM || 12} m, scafo bianco, zattera 6 posti, EPIRB`}
+              className="mb-3 w-full rounded-md border border-line bg-surface px-2 py-2 text-xs text-paper outline-none focus:border-phos"
+            />
             <div className="label pb-1">Farmacia di bordo (per le richieste al CIRM)</div>
             <textarea
               value={boat.pharmacy ?? ''}
@@ -428,7 +436,7 @@ export default function SettingsSheet({
               className="mb-1 w-full rounded-md border border-line bg-surface px-2 py-1.5 text-xs text-paper outline-none focus:border-phos"
             />
             <div className="pb-3 text-[calc(9px*var(--fs))] leading-snug text-fog">
-              Va da sola in ogni richiesta di assistenza medica (pulsante MED sulla carta). Resta solo su questo dispositivo.
+              Va da sola in ogni richiesta di assistenza medica (pulsante SOS sulla carta, MEDICO). Resta solo su questo dispositivo.
             </div>
             <div className="flex items-center justify-between pb-1">
               <span className="label">Polar</span>

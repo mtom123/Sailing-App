@@ -165,7 +165,7 @@ function Field({ label, children, className = '' }) {
   )
 }
 
-export default function CirmPanel({ geo, route }) {
+export default function CirmPanel({ geo, route, onSos }) {
   const boat = useAppStore((s) => s.boat)
   const [d, setD] = useState(loadDraft)
   const [copied, setCopied] = useState(false)
@@ -221,9 +221,16 @@ export default function CirmPanel({ geo, route }) {
         </div>
         Prima MAYDAY (o PAN PAN MEDICO) sul canale VHF 16, o la Guardia Costiera al 1530: coordina soccorsi ed
         evacuazioni. Il CIRM dà il consiglio medico.
-        <a href="tel:1530" className={`${btn} mt-2 border-danger bg-danger text-white`}>
-          <Phone size={14} /> CHIAMA 1530 GUARDIA COSTIERA
-        </a>
+        <div className="mt-2 grid grid-cols-2 gap-1.5">
+          <a href="tel:1530" className={`${btn} border-danger bg-danger text-white`}>
+            <Phone size={14} /> CHIAMA 1530
+          </a>
+          {onSos && (
+            <button type="button" onClick={onSos} className={`${btn} border-danger text-danger`}>
+              TESTO PER LA RADIO
+            </button>
+          )}
+        </div>
       </div>
 
       <div>
