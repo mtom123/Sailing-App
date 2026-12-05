@@ -6,6 +6,8 @@ import { bearing, formatDeg, haversine } from '../../lib/geo.js'
 /**
  * Righello: tap sulla carta per aggiungere punti, misura in metri (e miglia)
  * ogni tratto e il totale. I punti si trascinano col dito e la misura segue.
+ * A metà di ogni tratto un pallino: trascinato (o toccato) diventa un punto
+ * intermedio, per seguire una spezzata.
  * "Da barca" parte dalla posizione GPS. I tap vanno solo al righello finché
  * è aperto (niente waypoint).
  */
@@ -25,6 +27,14 @@ const handleIcon = L.divIcon({
   iconAnchor: [18, 18],
 })
 
+// A metà dei tratti: vuoto, più piccolo; trascinato o toccato diventa un punto
+const midIcon = L.divIcon({
+  className: 'timone-marker',
+  html: `<div style="width:40px;height:40px;display:flex;align-items:center;justify-content:center"><div style="width:12px;height:12px;border-radius:50%;background:rgba(10,22,32,0.75);border:2px solid ${COLOR}"></div></div>`,
+  iconSize: [40, 40],
+  iconAnchor: [20, 20],
+})
+
 export default function RulerTool({ map, boatPosition, onClose }) {
   const [points, setPoints] = useState([]) // [{ lat, lon }]
   const layersRef = useRef(null) // { group, casing, line, markers: [] }
@@ -36,7 +46,7 @@ export default function RulerTool({ map, boatPosition, onClose }) {
     // Bordo scuro sotto il tratteggio: si vede anche sulla carta chiara
     const casing = L.polyline([], { color: '#0a1620', weight: 6, opacity: 0.7, interactive: false }).addTo(group)
     const line = L.polyline([], { color: COLOR, weight: 3, dashArray: '8 6', interactive: false }).addTo(group)
-    layersRef.current = { group, casing, line, markers: [] }
+    layersRef.current = { group, casing, line, markers: [], mids: L.layerGroup().addTo(group) }
     const onClick = (e) => setPoints((p) => [...p, { lat: e.latlng.lat, lon: e.latlng.lng }])
     map.on('click', onClick)
     map.getContainer().classList.add('cursor-crosshair')
@@ -72,6 +82,28 @@ export default function RulerTool({ map, boatPosition, onClose }) {
     const latlngs = points.map((p) => [p.lat, p.lon])
     layers.casing.setLatLngs(points.length > 1 ? latlngs : [])
     layers.line.setLatLngs(points.length > 1 ? latlngs : [])
+    // Pallini a metà dei tratti. Trascinabili: sull'iPad un tocco fermo non
+    // esiste, e Leaflet lo prenderebbe per un trascinamento della carta
+    layers.mids.clearLayers()
+    for (let i = 0; i < points.length - 1; i++) {
+      const a = points[i]
+      const b = points[i + 1]
+      const mid = { lat: (a.lat + b.lat) / 2, lon: (a.lon + b.lon) / 2 }
+      const insert = (p) => setPoints((list) => [...list.slice(0, i + 1), p, ...list.slice(i + 1)])
+      const m = L.marker([mid.lat, mid.lon], { icon: midIcon, draggable: true, autoPan: true, zIndexOffset: 1400 })
+      m.on('click', () => insert(mid))
+      m.on('drag', (e) => {
+        const { lat, lng } = e.target.getLatLng()
+        const ll = [...latlngs.slice(0, i + 1), [lat, lng], ...latlngs.slice(i + 1)]
+        layers.casing.setLatLngs(ll)
+        layers.line.setLatLngs(ll)
+      })
+      m.on('dragend', (e) => {
+        const { lat, lng } = e.target.getLatLng()
+        insert({ lat, lon: lng })
+      })
+      m.addTo(layers.mids)
+    }
     let total = 0
     points.forEach((p, i) => {
       const m = markers[i]
