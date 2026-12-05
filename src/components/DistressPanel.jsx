@@ -147,7 +147,7 @@ export function script({ type, nature, other, aboard, extra, lang }, boat, pos) 
   const it = lang === 'it'
   const name = (boat.vesselName || (it ? 'nome della barca' : 'vessel name')).toUpperCase()
   const kind = it ? 'barca a vela' : 'sailing yacht'
-  const cs = boat.callSign ? `${it ? 'nominativo' : 'call sign'} ${spell(boat.callSign)}` : null
+  const cs = boat.callSign ? `${it ? 'nominativo' : 'call sign'} ${spell(boat.callSign)}`.toUpperCase() : null
   const mmsi = boat.mmsi ? `MMSI ${digits(boat.mmsi)}` : null
   const n = NATURES.find((x) => x.id === nature) || naturesOf(type)[0] || NATURES[0]
   const what = (nature === 'other' ? other : it ? n.it : n.en) || (it ? '(natura del pericolo)' : '(nature of distress)')
@@ -155,10 +155,10 @@ export function script({ type, nature, other, aboard, extra, lang }, boat, pos) 
   const posWord = type === 'securite' ? (it ? 'IN POSIZIONE' : 'IN POSITION') : it ? 'POSIZIONE' : 'MY POSITION'
   const position = pos
     ? [
-        { k: 'Posizione', t: `${posWord} ${pos.lat}`, spoken: true },
-        { k: '', t: pos.lon, spoken: true },
+        { k: 'Posizione', t: `${posWord} ${pos.lat}`, spoken: true, b: true },
+        { k: '', t: pos.lon, spoken: true, b: true },
       ]
-    : [{ k: 'Posizione', t: it ? `${posWord}: (GPS non disponibile: dove si è, rilevamento e distanza da un punto noto)` : `${posWord}: (no GPS: bearing and distance from a known point)`, spoken: true }]
+    : [{ k: 'Posizione', b: true, t: it ? `${posWord}: (GPS non disponibile: dove si è, rilevamento e distanza da un punto noto)` : `${posWord}: (no GPS: bearing and distance from a known point)`, spoken: true }]
   const help =
     type === 'mayday'
       ? it
@@ -175,40 +175,40 @@ export function script({ type, nature, other, aboard, extra, lang }, boat, pos) 
   // Descrizione scritta dall'utente, nella lingua del testo; sennò modello e lunghezza
   const own = (it ? boat.rescueDescription : boat.rescueDescriptionEn)?.trim()
   const desc = own || [boat.name, loa].filter(Boolean).join(', ')
-  const allStations = { k: 'A chi', t: it ? 'A TUTTE LE STAZIONI, A TUTTE LE STAZIONI, A TUTTE LE STAZIONI' : 'ALL STATIONS ALL STATIONS ALL STATIONS' }
+  const allStations = { k: 'A chi', b: true, t: it ? 'A TUTTE LE STAZIONI, A TUTTE LE STAZIONI, A TUTTE LE STAZIONI' : 'ALL STATIONS ALL STATIONS ALL STATIONS' }
   const whoAreWe = [
-    { k: 'Nome', t: `${it ? 'QUI' : 'THIS IS'} ${kind} ${name} ${name} ${name}` },
-    cs && { k: 'Nominativo', t: cs },
-    mmsi && { k: 'MMSI', t: mmsi },
+    { k: 'Nome', t: `${it ? 'QUI' : 'THIS IS'} ${kind} ${name} ${name} ${name}`, b: true },
+    cs && { k: 'Nominativo', t: cs, b: true },
+    mmsi && { k: 'MMSI', t: mmsi, b: true },
   ]
   let items
   if (type === 'securite') {
     items = [
-      { k: 'Chiamata', t: `${signal} ${signal} ${signal}` },
+      { k: 'Chiamata', t: `${signal} ${signal} ${signal}`, b: true },
       allStations,
       ...whoAreWe,
-      { k: 'Avviso', t: what.toUpperCase() },
+      { k: 'Avviso', t: what.toUpperCase(), alert: true },
       ...position,
       extra?.trim() && { k: 'Altro', t: extra.trim() },
-      { k: 'Fine', t: it ? 'PASSO E CHIUDO' : 'OUT' },
+      { k: 'Fine', t: it ? 'PASSO E CHIUDO' : 'OUT', b: true },
     ]
   } else {
-    items = [{ k: 'Chiamata', t: `${signal} ${signal} ${signal}` }]
+    items = [{ k: 'Chiamata', t: `${signal} ${signal} ${signal}`, b: true }]
     if (type === 'mayday') {
       items.push(...whoAreWe)
       // il messaggio: MAYDAY, e di nuovo nome, nominativo e MMSI
-      items.push({ k: 'Messaggio', t: 'MAYDAY' }, { k: 'Nome', t: name }, cs && { k: 'Nominativo', t: cs }, mmsi && { k: 'MMSI', t: mmsi })
+      items.push({ k: 'Messaggio', t: 'MAYDAY', b: true }, { k: 'Nome', t: name, b: true }, cs && { k: 'Nominativo', t: cs, b: true }, mmsi && { k: 'MMSI', t: mmsi, b: true })
     } else {
       items.push(allStations, ...whoAreWe)
     }
     items.push(
       ...position,
-      { k: 'Motivo', t: what.toUpperCase() },
+      { k: 'Motivo', t: what.toUpperCase(), alert: true },
       { k: 'Richiesta', t: help },
       aboard && { k: 'A bordo', t: it ? `${aboard} persone a bordo` : `${aboard} persons on board` },
       desc && { k: 'Barca', t: desc },
       extra?.trim() && { k: 'Altro', t: extra.trim() },
-      { k: 'Fine', t: it ? 'PASSO' : 'OVER' }
+      { k: 'Fine', t: it ? 'PASSO' : 'OVER', b: true }
     )
   }
   // tutti i numeri a cifre, come si dicono in radio (la posizione lo è già)
@@ -317,7 +317,14 @@ export function DistressPanel({ geo, mob, onMedical, preset }) {
         {/* una voce per riga: si legge al microfono una riga alla volta */}
         <div className="flex flex-col gap-1">
           {lines.map((l, i) => (
-            <div key={i} className={i === 0 ? 'text-danger' : ''}>
+            <div
+              key={i}
+              className={
+                l.alert
+                  ? '-mx-1.5 rounded bg-danger px-1.5 py-0.5 font-extrabold text-white'
+                  : `${i === 0 ? 'text-danger' : ''} ${l.b ? 'font-extrabold' : 'font-normal'}`
+              }
+            >
               {l.t}
             </div>
           ))}
