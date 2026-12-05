@@ -91,6 +91,38 @@ const NATURES = [
 ]
 const naturesOf = (type) => NATURES.filter((n) => n.type === type)
 
+// Frasi pronte da aggiungere al testo, per tipo di chiamata (una riga ciascuna)
+const EXTRAS = {
+  mayday: [
+    { id: 'raft', it: 'abbandoniamo la barca sulla zattera', en: 'abandoning to the liferaft' },
+    { id: 'jackets', it: 'tutti con il giubbotto salvagente', en: 'all wearing lifejackets' },
+    { id: 'epirb', it: 'EPIRB attivato', en: 'EPIRB activated' },
+    { id: 'flares', it: 'abbiamo razzi, li accendiamo quando vi vediamo', en: 'we have flares, will fire when we see you' },
+    { id: 'drift', it: 'deriviamo verso la costa', en: 'drifting towards the shore' },
+    { id: 'injured', it: 'ci sono feriti a bordo', en: 'injured persons on board' },
+    { id: 'portable', it: 'teniamo il VHF portatile sul canale 16', en: 'keeping handheld VHF on channel 16' },
+  ],
+  panpan: [
+    { id: 'anchored', it: "siamo all'ancora, per ora in sicurezza", en: 'at anchor, safe for now' },
+    { id: 'drift', it: 'deriviamo verso la costa', en: 'drifting towards the shore' },
+    { id: 'weather', it: 'vento forte e mare formato', en: 'strong wind and rough sea' },
+    { id: 'tow', it: 'chiediamo un rimorchio fino al porto più vicino', en: 'requesting a tow to the nearest port' },
+    { id: 'noinjured', it: 'nessun ferito a bordo', en: 'no injuries on board' },
+  ],
+  medico: [
+    { id: 'conscious', it: 'il paziente è cosciente e respira', en: 'patient is conscious and breathing' },
+    { id: 'tourniquet', it: 'emorragia fermata con un laccio', en: 'bleeding stopped with a tourniquet' },
+    { id: 'evac', it: 'chiediamo un trasbordo o evacuazione', en: 'requesting transfer or evacuation' },
+    { id: 'hours', it: 'siamo a circa due ore dal porto', en: 'about two hours from port' },
+    { id: 'cirm', it: 'siamo già in contatto con il CIRM', en: 'already in contact with CIRM' },
+  ],
+  securite: [
+    { id: 'big', it: 'ostacolo grande, poco visibile di notte', en: 'large obstacle, hard to see at night' },
+    { id: 'distance', it: 'mantenersi a distanza, circa mezzo miglio', en: 'keep clear by about half a mile' },
+    { id: 'unlit', it: 'segnale spento da ieri sera', en: 'mark unlit since last night' },
+  ],
+}
+
 const TYPES = [
   { id: 'mayday', label: 'MAYDAY', hint: 'pericolo grave e imminente per persone o barca' },
   { id: 'panpan', label: 'PAN PAN', hint: 'urgenza, senza pericolo immediato' },
@@ -104,7 +136,7 @@ const TYPES = [
 
 const DRAFT_KEY = 'timone.sos'
 function loadDraft() {
-  const base = { type: 'mayday', nature: 'fire', other: '', aboard: '', extra: '', lang: 'it' }
+  const base = { type: 'mayday', nature: 'fire', other: '', aboard: '', extra: '', extras: [], lang: 'it' }
   let d = base
   try {
     d = { ...base, ...JSON.parse(localStorage.getItem(DRAFT_KEY)) }
@@ -147,7 +179,7 @@ export function spokenPos(lat, lon, lang) {
  * posizione, pericolo, assistenza, altre informazioni), PASSO.
  * PAN PAN e SÉCURITÉ: a tutte le stazioni, chi siamo, e il messaggio.
  */
-export function script({ type, nature, other, aboard, extra, lang }, boat, pos) {
+export function script({ type, nature, other, aboard, extra, extras = [], lang }, boat, pos) {
   const it = lang === 'it'
   const name = (boat.vesselName || (it ? 'nome della barca' : 'vessel name')).toUpperCase()
   const kind = it ? 'barca a vela' : 'sailing yacht'
@@ -188,6 +220,7 @@ export function script({ type, nature, other, aboard, extra, lang }, boat, pos) 
   // Descrizione scritta dall'utente, nella lingua del testo; sennò modello e lunghezza
   const own = (it ? boat.rescueDescription : boat.rescueDescriptionEn)?.trim()
   const desc = own || [boat.name, loa].filter(Boolean).join(', ')
+  const chosen = (EXTRAS[type] || []).filter((x) => extras.includes(x.id)).map((x) => ({ k: 'Altro', t: it ? x.it : x.en, plain: true }))
   const allStations = { k: 'A chi', b: true, t: it ? 'A TUTTE LE STAZIONI, A TUTTE LE STAZIONI, A TUTTE LE STAZIONI' : 'ALL STATIONS ALL STATIONS ALL STATIONS' }
   const whoAreWe = [
     { k: 'Nome', t: `${it ? 'QUI' : 'THIS IS'} ${kind} ${name} ${name} ${name}`, b: true },
@@ -202,6 +235,7 @@ export function script({ type, nature, other, aboard, extra, lang }, boat, pos) 
       ...whoAreWe,
       { k: 'Avviso', t: what.toUpperCase(), alert: true },
       ...position,
+      ...chosen,
       extra?.trim() && { k: 'Altro', t: extra.trim() },
       { k: 'Fine', t: it ? 'PASSO E CHIUDO' : 'OUT', b: true },
     ]
@@ -221,6 +255,7 @@ export function script({ type, nature, other, aboard, extra, lang }, boat, pos) 
       aboard && { k: 'A bordo', t: it ? `${aboard} persone a bordo` : `${aboard} persons on board` },
       // modello e lunghezza come si dicono (Dufour 41, 12 metri e 50): niente cifre staccate
       desc && { k: 'Barca', t: desc, plain: true },
+      ...chosen,
       extra?.trim() && { k: 'Altro', t: extra.trim() },
       { k: 'Fine', t: it ? 'PASSO' : 'OVER', b: true }
     )
@@ -358,8 +393,25 @@ export function DistressPanel({ geo, mob, onMedical, preset }) {
         </label>
         <label className="col-span-2 flex flex-col gap-0.5 text-[calc(10px*var(--fs))] text-fog">
           Altre informazioni
-          <input className={input} placeholder="es. abbandoniamo la barca sulla zattera" value={d.extra} onChange={(e) => set({ extra: e.target.value })} />
+          <input className={input} placeholder="scrivi tu, o tocca una frase qui sotto" value={d.extra} onChange={(e) => set({ extra: e.target.value })} />
         </label>
+      </div>
+      {/* Frasi pronte: un tocco le aggiunge al testo, un altro le toglie */}
+      <div className="flex flex-wrap gap-1.5">
+        {(EXTRAS[d.type] || []).map((x) => {
+          const on = (d.extras || []).includes(x.id)
+          return (
+            <button
+              key={x.id}
+              type="button"
+              onClick={() => set({ extras: on ? d.extras.filter((id) => id !== x.id) : [...(d.extras || []), x.id] })}
+              className={`touch rounded-full border px-2.5 py-1.5 text-left text-[calc(10px*var(--fs))] ${on ? 'border-phos bg-phos/15 text-phos' : 'border-line text-paper'}`}
+            >
+              {on ? '✓ ' : '+ '}
+              {d.lang === 'it' ? x.it : x.en}
+            </button>
+          )
+        })}
       </div>
 
       {mob && d.nature === 'mob' && (
