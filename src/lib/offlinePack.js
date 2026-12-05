@@ -29,7 +29,9 @@ const OFFLINE_CACHE = 'timone-offline'
 const META_KEY = 'timone.offline'
 const BUFFER_M = 1852 // un miglio per lato
 const NEAR_M = 926 // al massimo dettaglio dei segnalamenti, mezzo miglio
-const PARALLEL = 3 // pochi: i tasselli che la carta sta chiedendo non devono fare la coda dietro a questi
+// Lavori in parallelo: con la carta ferma (durante i gesti lo scaricamento
+// aspetta, holdDownloads) 6 richieste piccole alla volta non pesano sull'iPad
+const PARALLEL = 6
 const HOLD_MS = 2500
 const rad = Math.PI / 180
 
@@ -356,7 +358,12 @@ export function offlineInfo(points) {
 // URL dei tasselli raster del piano, per ogni strato presente sulla carta
 function rasterUrls(plan) {
   const urls = []
-  const { seamarks, bathy, isobathsWms, shomRelief } = mapLayers
+  const { seamarks: seamarksLayer, bathy: bathyLayer, isobathsWms, shomRelief, timoneChart } = mapLayers
+  // Con la Carta TIMONE come sfondo segnali e fondali sono già nella carta
+  // vettoriale: le immagini OpenSeaMap ed EMODnet non si vedono, sarebbero
+  // due terzi dello scaricamento per niente
+  const seamarks = timoneChart ? null : seamarksLayer
+  const bathy = timoneChart ? null : bathyLayer
   const template = (layer, t) => L.Util.template(layer._url, { ...layer.options, ...t, s: 'a', r: '' })
   if (seamarks) {
     const [z0, z1] = plan.level.seamarks
@@ -411,7 +418,9 @@ async function dataJobs(plan) {
   // Le isobate di dettaglio bastano a passi di ~3 km (non nella base larga),
   // e lungo le rotte solo nei tratti sotto costa
   const hdViews = plan.nearViews ?? plan.views
-  for (let i = 0; plan.level.hd && i < hdViews.length; i += hdViews.length > 50 ? 3 : 1) {
+  // Isobate di dettaglio (Shom, Liguria, Baleari): con la Carta TIMONE non si disegnano
+  const wantHd = plan.level.hd && !mapLayers.timoneChart
+  for (let i = 0; wantHd && i < hdViews.length; i += hdViews.length > 50 ? 3 : 1) {
     const view = hdViews[i]
     for (const name of await SHOM_SOURCE.names(view)) shom.add(name)
     for (const name of await LIGURIA_ISOBATH_SOURCE.names(view)) liguria.add(name)
@@ -620,7 +629,8 @@ export function estimateArea(shape, level = 'detail') {
     for (let z = z0; z <= z1; z++) n += plan.tiles(z, 0).length
     return n
   }
-  const tiles = count(lv.seamarks) + count(lv.bathy)
+  // Con la Carta TIMONE non si scaricano le immagini di segnali e batimetria
+  const tiles = mapLayers.timoneChart ? 0 : count(lv.seamarks) + count(lv.bathy)
   const water = count(lv.water)
   const blockKeys = new Set()
   for (const v of plan.views) {
@@ -636,7 +646,10 @@ export function estimateArea(shape, level = 'detail') {
   }
   const chart = mapLayers.timoneChart ? chartTileCount((z, ts) => plan.tiles(z, 0, ts), lv.chart) : 0
   const mb = (tiles * AVG_TILE_BYTES + water * AVG_WATER_BYTES + blocks * AVG_BLOCK_BYTES + shom * AVG_SHOM_BYTES + (chart ? chart * AVG_CHART_BYTES + CHART_DOCS_BYTES : 0)) / 1e6
-  return { tiles, mb, tooBig: tiles > lv.maxTiles }
+  // Troppo grande: col raster i tasselli di segnali e batimetria, con la
+  // Carta TIMONE i suoi (per sorgente)
+  const load = mapLayers.timoneChart ? chart / 3 : tiles
+  return { tiles: mapLayers.timoneChart ? chart : tiles, mb, tooBig: load > lv.maxTiles }
 }
 
 /** Spazio usato dall'app (MB) e disponibile, se il browser lo dice */
