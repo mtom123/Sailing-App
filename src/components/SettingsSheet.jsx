@@ -425,6 +425,13 @@ export default function SettingsSheet({
               value={boat.rescueDescription ?? ''}
               onChange={(e) => setBoat({ rescueDescription: e.target.value })}
               placeholder={`es. ${boat.name || 'barca a vela'}, ${boat.loaM || 12} m, scafo bianco, zattera 6 posti, EPIRB`}
+              className="mb-1.5 w-full rounded-md border border-line bg-surface px-2 py-2 text-xs text-paper outline-none focus:border-phos"
+            />
+            <input
+              type="text"
+              value={boat.rescueDescriptionEn ?? ''}
+              onChange={(e) => setBoat({ rescueDescriptionEn: e.target.value })}
+              placeholder={`in inglese, per il testo in inglese: ${boat.name || 'sailing yacht'}, ${boat.loaM || 12} m, white hull, liferaft for 6, EPIRB`}
               className="mb-3 w-full rounded-md border border-line bg-surface px-2 py-2 text-xs text-paper outline-none focus:border-phos"
             />
             <div className="label pb-1">Prova chiamata (i pulsanti telefono di SOS partono da questo iPad?)</div>

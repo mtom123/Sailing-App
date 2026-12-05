@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Phone, Radio } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore.js'
 import { formatCoord } from '../lib/geo.js'
@@ -172,7 +172,9 @@ export function script({ type, nature, other, aboard, extra, lang }, boat, pos) 
           ? 'Richiediamo assistenza'
           : 'I require assistance'
   const loa = boat.loaM ? `${String(boat.loaM).replace('.', it ? ',' : '.')} ${it ? 'metri' : 'metres'}` : null
-  const desc = boat.rescueDescription?.trim() || [boat.name, loa].filter(Boolean).join(', ')
+  // Descrizione scritta dall'utente, nella lingua del testo; sennò modello e lunghezza
+  const own = (it ? boat.rescueDescription : boat.rescueDescriptionEn)?.trim()
+  const desc = own || [boat.name, loa].filter(Boolean).join(', ')
   const allStations = { k: 'A chi', t: it ? 'A TUTTE LE STAZIONI, A TUTTE LE STAZIONI, A TUTTE LE STAZIONI' : 'ALL STATIONS ALL STATIONS ALL STATIONS' }
   const whoAreWe = [
     { k: 'Nome', t: `${it ? 'QUI' : 'THIS IS'} ${kind} ${name} ${name} ${name}` },
@@ -312,13 +314,12 @@ export function DistressPanel({ geo, mob, onMedical, preset }) {
       </div>
       {/* Grande e a righe brevi: si legge al microfono una riga alla volta */}
       <div className="rounded-md border-2 border-danger bg-panel px-3 py-2.5 text-[calc(15px*var(--fs))] font-semibold leading-snug text-paper">
-        {/* una voce per riga, con l'etichetta a sinistra */}
-        <div className="grid grid-cols-[auto_1fr] items-baseline gap-x-2.5 gap-y-1">
+        {/* una voce per riga: si legge al microfono una riga alla volta */}
+        <div className="flex flex-col gap-1">
           {lines.map((l, i) => (
-            <Fragment key={i}>
-              <span className="text-[calc(9px*var(--fs))] font-bold uppercase tracking-wider text-fog">{l.k}</span>
-              <span className={i === 0 ? 'text-danger' : ''}>{l.t}</span>
-            </Fragment>
+            <div key={i} className={i === 0 ? 'text-danger' : ''}>
+              {l.t}
+            </div>
           ))}
         </div>
       </div>
