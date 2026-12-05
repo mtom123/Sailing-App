@@ -59,6 +59,16 @@ function loadDraft() {
   }
 }
 
+// Età in anni compiuti dalla data di nascita (aaaa-mm-gg)
+function ageFrom(birth, now = new Date()) {
+  if (!birth) return ''
+  const b = new Date(`${birth}T12:00:00`)
+  if (Number.isNaN(b.getTime())) return ''
+  let age = now.getFullYear() - b.getFullYear()
+  if (now.getMonth() < b.getMonth() || (now.getMonth() === b.getMonth() && now.getDate() < b.getDate())) age--
+  return String(age)
+}
+
 const fmtTime = (d) => d.toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 const fmtUtc = (d) => `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`
 
@@ -176,6 +186,23 @@ export default function CirmPanel({ geo, route, onSos }) {
   const [d, setD] = useState(loadDraft)
   const [copied, setCopied] = useState(false)
   const set = (patch) => setD((cur) => ({ ...cur, ...patch }))
+  // Paziente scelto: i suoi dati dalla scheda medica; altra persona: campi vuoti
+  const choosePatient = (who) => {
+    if (who === 'other') {
+      set({ patient: 'other', age: '', sex: '', nationality: '', weight: '', role: '', history: '' })
+      return
+    }
+    const p = boat.medical?.[who] || {}
+    set({
+      patient: who,
+      age: ageFrom(p.birth),
+      sex: p.sex || '',
+      nationality: p.nationality || '',
+      weight: p.weight || '',
+      role: p.role || (who === 'me' ? 'skipper' : 'equipaggio'),
+      history: p.history || '',
+    })
+  }
 
   // La bozza resta sul dispositivo: se l'app si chiude a metà, si riprende da qui
   useEffect(() => {
@@ -253,6 +280,30 @@ export default function CirmPanel({ geo, route, onSos }) {
           </a>
         </div>
       </div>
+
+      {/* Chi è il paziente: dalle schede mediche delle impostazioni */}
+      <div className="label pt-1">Chi è il paziente?</div>
+      <div className="grid grid-cols-3 gap-1.5">
+        {[
+          ['me', 'IO'],
+          ['wife', 'MIA MOGLIE'],
+          ['other', 'ALTRA PERSONA'],
+        ].map(([who, label]) => (
+          <button
+            key={who}
+            type="button"
+            onClick={() => choosePatient(who)}
+            className={`${btn} px-1 ${d.patient === who ? 'border-phos bg-phos/15 text-phos' : 'border-line text-paper'}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {(d.patient === 'me' || d.patient === 'wife') && !boat.medical?.[d.patient]?.birth && (
+        <div className="text-[calc(10px*var(--fs))] leading-snug text-warn">
+          Scheda medica vuota: compilala una volta in Impostazioni → Configurazione barca → Schede mediche.
+        </div>
+      )}
 
       <div className="label pt-1">Barca e navigazione</div>
       <div className="rounded-md border border-line bg-panel px-2 py-1.5 font-mono text-[calc(11px*var(--fs))] leading-snug text-paper">

@@ -454,6 +454,53 @@ export default function SettingsSheet({
             <div className="pb-3 text-[calc(9px*var(--fs))] leading-snug text-fog">
               Entrano già pronti nelle richieste al CIRM. Restano solo su questo dispositivo.
             </div>
+            <div className="label pb-1">Schede mediche (per le richieste al CIRM)</div>
+            {[
+              ['me', 'Io', 'skipper'],
+              ['wife', 'Mia moglie', 'equipaggio'],
+            ].map(([who, title, roleHint]) => {
+              const p = boat.medical?.[who] || {}
+              const setP = (patch) => setBoat({ medical: { ...boat.medical, [who]: { ...p, ...patch } } })
+              const field = 'min-w-0 rounded-md border border-line bg-surface px-2 py-2 text-xs text-paper outline-none focus:border-phos'
+              return (
+                <div key={who} className="mb-2 rounded-md border border-line p-2">
+                  <div className="pb-1 text-[calc(11px*var(--fs))] font-semibold text-paper">{title}</div>
+                  <div className="grid grid-cols-3 gap-1.5 text-[calc(9px*var(--fs))] text-fog">
+                    <label className="col-span-2 flex flex-col gap-0.5">
+                      data di nascita
+                      <input type="date" value={p.birth ?? ''} onChange={(e) => setP({ birth: e.target.value })} className={field} />
+                    </label>
+                    <label className="flex flex-col gap-0.5">
+                      sesso
+                      <select value={p.sex ?? ''} onChange={(e) => setP({ sex: e.target.value })} className={field}>
+                        <option value="" />
+                        <option>maschio</option>
+                        <option>femmina</option>
+                      </select>
+                    </label>
+                    <label className="flex flex-col gap-0.5">
+                      peso (kg)
+                      <input inputMode="numeric" value={p.weight ?? ''} onChange={(e) => setP({ weight: e.target.value })} className={field} />
+                    </label>
+                    <label className="flex flex-col gap-0.5">
+                      nazionalità
+                      <input value={p.nationality ?? ''} onChange={(e) => setP({ nationality: e.target.value })} placeholder="italiana" className={field} />
+                    </label>
+                    <label className="flex flex-col gap-0.5">
+                      ruolo a bordo
+                      <input value={p.role ?? ''} onChange={(e) => setP({ role: e.target.value })} placeholder={roleHint} className={field} />
+                    </label>
+                    <label className="col-span-3 flex flex-col gap-0.5">
+                      malattie, allergie, terapie in corso
+                      <textarea rows={2} value={p.history ?? ''} onChange={(e) => setP({ history: e.target.value })} className={field} />
+                    </label>
+                  </div>
+                </div>
+              )
+            })}
+            <div className="pb-3 text-[calc(9px*var(--fs))] leading-snug text-fog">
+              Nella scheda MEDICO · CIRM basta toccare chi è il paziente. Dati sanitari: restano solo su questo dispositivo.
+            </div>
             <div className="label pb-1">Prova chiamata (i pulsanti telefono di SOS partono da questo iPad?)</div>
             <div className="mb-1 flex items-center gap-1.5">
               <input
