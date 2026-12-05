@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { AlertTriangle, Copy, Mail, Phone, RotateCcw } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore.js'
-import { formatCoord, formatDeg } from '../lib/geo.js'
+import { formatCoord, formatDeg, haversine } from '../lib/geo.js'
+import { ANCHORAGES } from '../data/anchorages.js'
 
 /*
  * Assistenza medica dal CIRM (Centro Internazionale Radio Medico, Roma):
@@ -67,6 +68,61 @@ function ageFrom(birth, now = new Date()) {
   let age = now.getFullYear() - b.getFullYear()
   if (now.getMonth() < b.getMonth() || (now.getMonth() === b.getMonth() && now.getDate() < b.getDate())) age--
   return String(age)
+}
+
+
+// ---------------------------------------------------- dalla rotta
+// Nome di un punto della rotta da dire al CIRM: il nome dato al waypoint, un
+// mio marker o un ancoraggio vicini, il paese più vicino (OpenStreetMap, con
+// la rete), sennò le coordinate
+const near = (p, list, maxM) => {
+  let best = null
+  for (const q of list) {
+    const d = haversine(p.lat, p.lon, q.lat, q.lon)
+    if (d <= maxM && (!best || d < best.d)) best = { d, name: q.name }
+  }
+  return best?.name || null
+}
+async function placeName(p, marks) {
+  if (p.name && !/^WP\s*\d+$/i.test(p.name.trim()) && !/^(barca|mob)$/i.test(p.name.trim())) return p.name.trim()
+  const named = near(p, marks.filter((m) => m.name), 1500) || near(p, ANCHORAGES, 2500)
+  if (named) return named
+  try {
+    const ctrl = new AbortController()
+    const t = setTimeout(() => ctrl.abort(), 6000)
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=14&accept-language=it&lat=${p.lat.toFixed(4)}&lon=${p.lon.toFixed(4)}`, { signal: ctrl.signal })
+    clearTimeout(t)
+    const j = await r.json()
+    const a = j?.address || {}
+    const town = a.village || a.town || a.city || a.hamlet || a.suburb || a.municipality
+    if (town) return `presso ${town}`
+  } catch {
+    // senza rete: le coordinate
+  }
+  return `${formatCoord(p.lat, true)} ${formatCoord(p.lon, false)}`
+}
+
+// Miglia ancora da fare lungo la rotta dalla posizione (dal tratto più vicino)
+function remainingNm(wps, gps) {
+  const legNm = (a, b) => haversine(a.lat, a.lon, b.lat, b.lon) / 1852
+  if (!gps) return wps.slice(1).reduce((s, w, i) => s + legNm(wps[i], w), 0)
+  // tratto più vicino alla barca (piano locale, metri)
+  const k = 111320
+  const cos = Math.cos((gps.lat * Math.PI) / 180)
+  let best = { d: Infinity, i: 0 }
+  for (let i = 0; i < wps.length - 1; i++) {
+    const ax = (wps[i].lon - gps.lon) * k * cos
+    const ay = (wps[i].lat - gps.lat) * k
+    const bx = (wps[i + 1].lon - gps.lon) * k * cos
+    const by = (wps[i + 1].lat - gps.lat) * k
+    const vx = bx - ax
+    const vy = by - ay
+    const t = Math.max(0, Math.min(1, -(ax * vx + ay * vy) / (vx * vx + vy * vy || 1)))
+    const d = Math.hypot(ax + t * vx, ay + t * vy)
+    if (d < best.d) best = { d, i }
+  }
+  const next = best.i + 1
+  return legNm(gps, wps[next]) + wps.slice(next + 1).reduce((s, w, j) => s + legNm(wps[next + j], w), 0)
 }
 
 const fmtTime = (d) => d.toLocaleString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
@@ -213,12 +269,32 @@ export default function CirmPanel({ geo, route, onSos }) {
     }
   }, [d])
 
-  // Destinazione e arrivo dalla rotta, se c'è e i campi sono vuoti
+  // Partenza, destinazione e arrivo da una rotta: quella in navigazione da
+  // sola (se i campi sono vuoti), oppure una scelta dall'elenco
+  const marks = useAppStore((s) => s.marks)
+  const [routeBusy, setRouteBusy] = useState(false)
+  const routes = [
+    ...(route?.waypoints?.length > 1 ? [{ key: 'current', name: route.routeName || 'rotta sulla carta', waypoints: route.waypoints }] : []),
+    ...(route?.savedRoutes || []).filter((r) => r.waypoints?.length > 1).map((r) => ({ key: r.id || r.name, name: r.name, waypoints: r.waypoints })),
+  ]
+  const fillFromRoute = async (r, { navigating = false } = {}) => {
+    if (!r) return
+    setRouteBusy(true)
+    const wps = r.waypoints
+    const [from, to] = await Promise.all([placeName(wps[0], marks), placeName(wps[wps.length - 1], marks)])
+    const gps = geo.lat != null && !geo.error ? { lat: geo.lat, lon: geo.lon } : null
+    let eta = ''
+    if (navigating && route?.nav?.etaMs) eta = fmtTime(new Date(route.nav.etaMs))
+    else {
+      const speed = geo.sog != null && geo.sog > 1 ? geo.sog : route?.planSpeed || 5
+      const nm = remainingNm(wps, gps)
+      eta = `${fmtTime(new Date(Date.now() + (nm / speed) * 3600000))} (stima: ${nm.toFixed(0)} miglia a ${speed.toFixed(1).replace('.', ',')} nodi)`
+    }
+    set({ from, to, eta, routeName: r.name })
+    setRouteBusy(false)
+  }
   useEffect(() => {
-    const patch = {}
-    if (!d.to && route?.routeName && route.waypoints?.length > 1) patch.to = route.routeName
-    if (!d.eta && route?.nav?.etaMs) patch.eta = fmtTime(new Date(route.nav.etaMs))
-    if (Object.keys(patch).length) set(patch)
+    if (route?.navigating && route.waypoints?.length > 1 && !d.from && !d.to) fillFromRoute(routes[0], { navigating: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- solo all'apertura
   }, [])
 
@@ -318,6 +394,34 @@ export default function CirmPanel({ geo, route, onSos }) {
           </div>
         ) : (
           <div className="text-warn">GPS non disponibile: la posizione va detta a voce</div>
+        )}
+      </div>
+      <div className="flex items-center gap-1.5">
+        {route?.navigating && route.waypoints?.length > 1 ? (
+          <button
+            type="button"
+            disabled={routeBusy}
+            onClick={() => fillFromRoute(routes[0], { navigating: true })}
+            className={`${btn} flex-1 border-phos bg-phos/10 text-phos`}
+          >
+            {routeBusy ? 'LEGGO LA ROTTA…' : `DALLA ROTTA IN NAVIGAZIONE${route.routeName ? `: ${route.routeName.toUpperCase()}` : ''}`}
+          </button>
+        ) : routes.length ? (
+          <select
+            className={input}
+            value=""
+            disabled={routeBusy}
+            onChange={(e) => fillFromRoute(routes.find((r) => r.key === e.target.value))}
+          >
+            <option value="">{routeBusy ? 'Leggo la rotta…' : 'Partenza e arrivo da una rotta…'}</option>
+            {routes.map((r) => (
+              <option key={r.key} value={r.key}>
+                {r.name}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className="text-[calc(10px*var(--fs))] text-fog">Nessuna rotta: scrivi partenza e arrivo</span>
         )}
       </div>
       <div className="grid grid-cols-2 gap-1.5">
