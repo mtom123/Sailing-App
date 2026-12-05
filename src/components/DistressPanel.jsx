@@ -17,33 +17,37 @@ import CirmPanel from './CirmPanel.jsx'
  * formula insegnata.
  */
 
+// Alfabeto fonetico internazionale: le lettere si compitano così anche in italiano
 const PHONETIC = {
   A: 'Alfa', B: 'Bravo', C: 'Charlie', D: 'Delta', E: 'Echo', F: 'Foxtrot', G: 'Golf', H: 'Hotel', I: 'India',
   J: 'Juliett', K: 'Kilo', L: 'Lima', M: 'Mike', N: 'November', O: 'Oscar', P: 'Papa', Q: 'Quebec', R: 'Romeo',
   S: 'Sierra', T: 'Tango', U: 'Uniform', V: 'Victor', W: 'Whiskey', X: 'X-ray', Y: 'Yankee', Z: 'Zulu',
-  0: 'Zero', 1: 'One', 2: 'Two', 3: 'Three', 4: 'Four', 5: 'Five', 6: 'Six', 7: 'Seven', 8: 'Eight', 9: 'Nine',
 }
-const spell = (s) =>
+// Cifre in radio, una alla volta, nella lingua del testo
+const DIGIT_WORDS = {
+  it: ['Zero', 'Uno', 'Due', 'Tre', 'Quattro', 'Cinque', 'Sei', 'Sette', 'Otto', 'Nove'],
+  en: ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'],
+}
+const digitWord = (c, it) => DIGIT_WORDS[it ? 'it' : 'en'][c]
+const spell = (s, it) =>
   (s || '')
     .toUpperCase()
     .split('')
-    .map((c) => PHONETIC[c])
+    .map((c) => PHONETIC[c] || (/\d/.test(c) ? digitWord(c, it) : null))
     .filter(Boolean)
     .join(' ')
-// Cifre in radio: una alla volta, in parole inglesi come nel nominativo
-const DIGIT_WORDS = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine']
-const digits = (s) =>
+const digits = (s, it) =>
   (s || '')
     .replace(/\D/g, '')
     .split('')
-    .map((c) => DIGIT_WORDS[c])
+    .map((c) => digitWord(c, it))
     .join(' ')
-// Ogni numero di una riga detto a cifre (12,5 → One Two virgola Five)
+// Ogni numero di una riga detto a cifre (12,5 → Uno Due virgola Cinque)
 const sayNumbers = (text, it) =>
   text.replace(/\d+(?:[.,]\d+)?/g, (num) =>
     num
       .split(/[.,]/)
-      .map((part) => digits(part))
+      .map((part) => digits(part, it))
       .join(it ? ' virgola ' : ' decimal ')
   )
 
@@ -127,7 +131,7 @@ export function spokenPos(lat, lon, lang) {
     }
     const [mi, md] = min.toFixed(1).split('.')
     const hemi = isLat ? (v >= 0 ? (it ? 'Nord' : 'North') : it ? 'Sud' : 'South') : v >= 0 ? (it ? 'Est' : 'East') : it ? 'Ovest' : 'West'
-    const spoken = `${digits(String(deg).padStart(isLat ? 2 : 3, '0'))} ${it ? 'gradi' : 'degrees'}, ${digits(mi.padStart(2, '0'))} ${it ? 'virgola' : 'decimal'} ${digits(md)} ${it ? 'primi' : 'minutes'} ${hemi}`
+    const spoken = `${digits(String(deg).padStart(isLat ? 2 : 3, '0'), it)} ${it ? 'gradi' : 'degrees'}, ${digits(mi.padStart(2, '0'), it)} ${it ? 'virgola' : 'decimal'} ${digits(md, it)} ${it ? 'primi' : 'minutes'} ${hemi}`
     const written = `${String(deg).padStart(isLat ? 2 : 3, '0')}° ${mi.padStart(2, '0')}${it ? ',' : '.'}${md}' ${hemi[0] === 'O' ? 'W' : hemi[0]}`
     return { spoken, written }
   }
@@ -147,8 +151,8 @@ export function script({ type, nature, other, aboard, extra, lang }, boat, pos) 
   const it = lang === 'it'
   const name = (boat.vesselName || (it ? 'nome della barca' : 'vessel name')).toUpperCase()
   const kind = it ? 'barca a vela' : 'sailing yacht'
-  const cs = boat.callSign ? `${it ? 'nominativo' : 'call sign'} ${spell(boat.callSign)}`.toUpperCase() : null
-  const mmsi = boat.mmsi ? `MMSI ${digits(boat.mmsi)}` : null
+  const cs = boat.callSign ? `${it ? 'nominativo' : 'call sign'} ${spell(boat.callSign, it)}`.toUpperCase() : null
+  const mmsi = boat.mmsi ? `MMSI ${digits(boat.mmsi, it)}` : null
   const n = NATURES.find((x) => x.id === nature) || naturesOf(type)[0] || NATURES[0]
   const what = (nature === 'other' ? other : it ? n.it : n.en) || (it ? '(natura del pericolo)' : '(nature of distress)')
   const signal = type === 'mayday' ? 'MAYDAY' : type === 'medico' ? 'PAN PAN MEDICO' : type === 'securite' ? 'SÉCURITÉ' : 'PAN PAN'
