@@ -179,14 +179,16 @@ export function spokenPos(lat, lon, lang) {
  * posizione, pericolo, assistenza, altre informazioni), PASSO.
  * PAN PAN e SÉCURITÉ: a tutte le stazioni, chi siamo, e il messaggio.
  */
-export function script({ type, nature, other, aboard, extra, extras = [], lang }, boat, pos) {
+export function script({ type, nature, other, aboard, extra, extras = [], lang }, boat, pos, tr = {}) {
   const it = lang === 'it'
   const name = (boat.vesselName || (it ? 'nome della barca' : 'vessel name')).toUpperCase()
   const kind = it ? 'barca a vela' : 'sailing yacht'
   const cs = boat.callSign ? `${it ? 'nominativo' : 'call sign'} ${spell(boat.callSign, it)}`.toUpperCase() : null
   const mmsi = boat.mmsi ? `MMSI ${digits(boat.mmsi, it)}` : null
   const n = NATURES.find((x) => x.id === nature) || naturesOf(type)[0] || NATURES[0]
-  const what = (nature === 'other' ? other : it ? n.it : n.en) || (it ? '(natura del pericolo)' : '(nature of distress)')
+  // testo scritto a mano: in inglese, la sua traduzione se c'è
+  const own = (src, en) => (it ? src : en || src)
+  const what = (nature === 'other' ? own(other, tr.other) : it ? n.it : n.en) || (it ? '(natura del pericolo)' : '(nature of distress)')
   const signal = type === 'mayday' ? 'MAYDAY' : type === 'medico' ? 'PAN PAN MEDICO' : type === 'securite' ? 'SÉCURITÉ' : 'PAN PAN'
   const posWord = type === 'securite' ? (it ? 'IN POSIZIONE' : 'IN POSITION') : it ? 'POSIZIONE' : 'MY POSITION'
   const position = pos
@@ -218,8 +220,8 @@ export function script({ type, nature, other, aboard, extra, extras = [], lang }
       })()
     : null
   // Descrizione scritta dall'utente, nella lingua del testo; sennò modello e lunghezza
-  const own = (it ? boat.rescueDescription : boat.rescueDescriptionEn)?.trim()
-  const desc = own || [boat.name, loa].filter(Boolean).join(', ')
+  const ownDesc = (it ? boat.rescueDescription : boat.rescueDescriptionEn)?.trim()
+  const desc = ownDesc || [boat.name, loa].filter(Boolean).join(', ')
   const chosen = (EXTRAS[type] || []).filter((x) => extras.includes(x.id)).map((x) => ({ k: 'Altro', t: it ? x.it : x.en, plain: true }))
   const allStations = { k: 'A chi', b: true, t: it ? 'A TUTTE LE STAZIONI, A TUTTE LE STAZIONI, A TUTTE LE STAZIONI' : 'ALL STATIONS ALL STATIONS ALL STATIONS' }
   const whoAreWe = [
@@ -236,7 +238,7 @@ export function script({ type, nature, other, aboard, extra, extras = [], lang }
       { k: 'Avviso', t: what.toUpperCase(), alert: true },
       ...position,
       ...chosen,
-      extra?.trim() && { k: 'Altro', t: extra.trim() },
+      extra?.trim() && { k: 'Altro', t: own(extra.trim(), tr.extra) },
       { k: 'Fine', t: it ? 'PASSO E CHIUDO' : 'OUT', b: true },
     ]
   } else {
@@ -256,12 +258,109 @@ export function script({ type, nature, other, aboard, extra, extras = [], lang }
       // modello e lunghezza come si dicono (Dufour 41, 12 metri e 50): niente cifre staccate
       desc && { k: 'Barca', t: desc, plain: true },
       ...chosen,
-      extra?.trim() && { k: 'Altro', t: extra.trim() },
+      extra?.trim() && { k: 'Altro', t: own(extra.trim(), tr.extra) },
       { k: 'Fine', t: it ? 'PASSO' : 'OVER', b: true }
     )
   }
   // tutti i numeri a cifre, come si dicono in radio (la posizione lo è già)
   return items.filter(Boolean).map((l) => (l.spoken || l.plain ? l : { ...l, t: sayNumbers(l.t, it) }))
+}
+
+/*
+ * Traduzione in inglese di quello che si scrive in italiano (motivo e altre
+ * informazioni), per il testo in inglese. Prima il traduttore del browser,
+ * se c'è (sul dispositivo); sennò MyMemory (Translated, servizio gratuito,
+ * serve la rete). Risultati ricordati: la stessa frase non si ritraduce.
+ */
+const TR_KEY = 'timone.tr'
+const trCache = (() => {
+  try {
+    return new Map(JSON.parse(localStorage.getItem(TR_KEY)) || [])
+  } catch {
+    return new Map()
+  }
+})()
+function remember(src, out) {
+  trCache.set(src, out)
+  try {
+    localStorage.setItem(TR_KEY, JSON.stringify([...trCache].slice(-200)))
+  } catch {
+    // niente
+  }
+}
+async function translateItEn(text) {
+  if (trCache.has(text)) return trCache.get(text)
+  let out = null
+  // Il traduttore del browser solo se è già pronto sul dispositivo, e mai
+  // ad aspettarlo: in alcuni browser resta appeso senza rispondere
+  const within = (p, ms) => Promise.race([p, new Promise((_, reject) => setTimeout(() => reject(new Error('tempo scaduto')), ms))])
+  try {
+    if (typeof Translator !== 'undefined') {
+      const langs = { sourceLanguage: 'it', targetLanguage: 'en' }
+      if ((await within(Translator.availability(langs), 1500)) === 'available') {
+        const tr = await within(Translator.create(langs), 2000)
+        out = await within(tr.translate(text), 3000)
+      }
+    }
+  } catch {
+    out = null
+  }
+  if (!out) {
+    const ctrl = new AbortController()
+    const t = setTimeout(() => ctrl.abort(), 8000)
+    try {
+      const res = await fetch(`https://api.mymemory.translated.net/get?langpair=it|en&q=${encodeURIComponent(text)}`, { signal: ctrl.signal, credentials: 'omit' })
+      const j = await res.json()
+      if (j?.responseStatus === 200 && j.responseData?.translatedText) out = j.responseData.translatedText
+    } finally {
+      clearTimeout(t)
+    }
+  }
+  if (!out) throw new Error('traduzione non disponibile')
+  remember(text, out)
+  return out
+}
+
+// { text, status: 'busy' | 'ok' | 'error' } per il testo, solo quando serve
+function useEnglish(text, on) {
+  const [state, setState] = useState({ src: '', text: '', status: 'ok' })
+  useEffect(() => {
+    const src = (text || '').trim()
+    if (!on || !src) return undefined
+    if (trCache.has(src)) {
+      setState({ src, text: trCache.get(src), status: 'ok' })
+      return undefined
+    }
+    setState({ src, text: '', status: 'busy' })
+    let alive = true
+    const t = setTimeout(() => {
+      translateItEn(src)
+        .then((out) => alive && setState({ src, text: out, status: 'ok' }))
+        .catch(() => alive && setState({ src, text: '', status: 'error' }))
+    }, 700)
+    return () => {
+      alive = false
+      clearTimeout(t)
+    }
+  }, [text, on])
+  const src = (text || '').trim()
+  if (!on || !src) return null
+  return state.src === src ? state : { src, text: '', status: 'busy' }
+}
+
+function TrNote({ tr }) {
+  if (!tr) return null
+  return (
+    <div className="text-[calc(10px*var(--fs))] leading-snug">
+      {tr.status === 'busy' && <span className="text-fog">Traduco in inglese…</span>}
+      {tr.status === 'ok' && (
+        <span className="text-fog">
+          In inglese: <span className="text-paper">{tr.text}</span>
+        </span>
+      )}
+      {tr.status === 'error' && <span className="text-warn">Traduzione non riuscita (serve la rete): scrivi in inglese</span>}
+    </div>
+  )
 }
 
 let lastPreset = null
@@ -290,7 +389,11 @@ export function DistressPanel({ geo, mob, onMedical, preset }) {
 
   const gps = geo.lat != null && !geo.error
   const pos = gps ? spokenPos(geo.lat, geo.lon, d.lang) : null
-  const lines = script(d, boat, pos)
+  // In inglese, quello che si scrive in italiano si traduce
+  const en = d.lang === 'en'
+  const trOther = useEnglish(d.nature === 'other' ? d.other : '', en)
+  const trExtra = useEnglish(d.extra, en)
+  const lines = script(d, boat, pos, { other: trOther?.status === 'ok' ? trOther.text : null, extra: trExtra?.status === 'ok' ? trExtra.text : null })
   const btn = 'touch flex items-center justify-center gap-1.5 rounded-md border px-2 py-2.5 text-[calc(11px*var(--fs))] font-bold tracking-wider'
   const input = 'w-full min-w-0 rounded-md border border-line bg-surface px-2 py-1.5 text-xs text-paper outline-none focus:border-phos'
 
@@ -343,6 +446,16 @@ export function DistressPanel({ geo, mob, onMedical, preset }) {
           </button>
         ))}
       </div>
+      <label className="flex flex-col gap-0.5 text-[calc(10px*var(--fs))] text-fog">
+        Altro: scrivi tu cosa succede
+        <input
+          className={`${input} ${d.nature === 'other' ? 'border-phos' : ''}`}
+          value={d.other}
+          onFocus={() => d.other.trim() && set({ nature: 'other' })}
+          onChange={(e) => set({ other: e.target.value, nature: e.target.value ? 'other' : naturesOf(d.type)[0].id })}
+        />
+      </label>
+      {d.nature === 'other' && <TrNote tr={trOther} />}
       <div className="flex items-center gap-2 pt-1">
         <span className="label">Da leggere</span>
         <span className="ml-auto flex gap-1">
@@ -382,10 +495,6 @@ export function DistressPanel({ geo, mob, onMedical, preset }) {
       {pos && <div className="font-mono text-[calc(11px*var(--fs))] text-fog">Posizione in cifre: {pos.written}</div>}
       {!gps && <div className="text-[calc(10px*var(--fs))] text-warn">GPS non disponibile: la posizione non è nel testo.</div>}
       <div className="label pt-1">Da aggiungere al testo</div>
-      <label className="flex flex-col gap-0.5 text-[calc(10px*var(--fs))] text-fog">
-        Altro (scrivilo tu)
-        <input className={input} value={d.other} onChange={(e) => set({ other: e.target.value, nature: e.target.value ? 'other' : d.nature })} />
-      </label>
       <div className="grid grid-cols-3 gap-1.5">
         <label className="flex flex-col gap-0.5 text-[calc(10px*var(--fs))] text-fog">
           Persone a bordo
@@ -396,6 +505,7 @@ export function DistressPanel({ geo, mob, onMedical, preset }) {
           <input className={input} placeholder="scrivi tu, o tocca una frase qui sotto" value={d.extra} onChange={(e) => set({ extra: e.target.value })} />
         </label>
       </div>
+      <TrNote tr={trExtra} />
       {/* Frasi pronte: un tocco le aggiunge al testo, un altro le toglie */}
       <div className="flex flex-wrap gap-1.5">
         {(EXTRAS[d.type] || []).map((x) => {
