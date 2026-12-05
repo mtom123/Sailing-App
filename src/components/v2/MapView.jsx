@@ -858,13 +858,14 @@ export default function MapView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [markDraftAt?.[0], markDraftAt?.[1], mapReady])
 
-  // === Zone già scaricate per l'offline, velate di verde ===
+  // === Zone già scaricate per l'offline: dettaglio in verde, generale in azzurro ===
   useEffect(() => {
     const map = mapRef.current
-    if (!mapReady || !map || !layers.offlineZones) return undefined
-    const layer = new OfflineZonesLayer().addTo(map)
+    const levels = [layers.offlineZones && 'detail', layers.offlineZonesWide !== false && 'wide'].filter(Boolean)
+    if (!mapReady || !map || !levels.length) return undefined
+    const layer = new OfflineZonesLayer({ levels }).addTo(map)
     return () => map.removeLayer(layer)
-  }, [layers.offlineZones, mapReady])
+  }, [layers.offlineZones, layers.offlineZonesWide, mapReady])
 
   // === Distanze della fascia costiera dalle impostazioni ===
   useEffect(() => {
@@ -2173,7 +2174,13 @@ function LayerPopover({ onClose, onDownloadArea }) {
         { key: 'rain', label: 'Radar pioggia' },
       ],
     ],
-    ['Offline', [{ key: 'offlineZones', label: 'Zone scaricate' }]],
+    [
+      'Offline',
+      [
+        { key: 'offlineZones', label: 'Zone scaricate in dettaglio (verde)' },
+        { key: 'offlineZonesWide', label: 'Zone scaricate generali (azzurro)' },
+      ],
+    ],
   ]
   return (
     <>

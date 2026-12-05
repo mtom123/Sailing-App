@@ -66,6 +66,7 @@ export const useAppStore = create(
         rain: false,
         current: false,
         offlineZones: true,
+        offlineZonesWide: true,
         marks: true,
         sightings: true,
       },

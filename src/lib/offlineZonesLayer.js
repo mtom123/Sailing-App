@@ -29,6 +29,11 @@ function legQuad(a, b, bufM) {
 }
 
 export const OfflineZonesLayer = L.Layer.extend({
+  // levels: quali zone disegnare, ['detail', 'wide']
+  initialize(options = {}) {
+    this._levels = options.levels || ['detail', 'wide']
+  },
+
   onAdd(map) {
     // Sopra la terra scurita, sotto rilievo e isobate
     this._renderers = {}
@@ -38,6 +43,9 @@ export const OfflineZonesLayer = L.Layer.extend({
       // SVG: poche forme, niente memoria di canvas (preziosa su iPad)
       this._renderers[level] = L.svg({ pane: st.pane, padding: 0.1 })
     }
+    // bordo delle zone generali: nel piano delle linee, non velato
+    ensurePane(map, 'offlineWideLinePane', 238)
+    this._renderers.wideLine = L.svg({ pane: 'offlineWideLinePane', padding: 0.1 })
     this._group = L.layerGroup().addTo(map)
     this._onChange = () => this._draw()
     window.addEventListener(OFFLINE_EVENT, this._onChange)
@@ -54,13 +62,19 @@ export const OfflineZonesLayer = L.Layer.extend({
     this._group.clearLayers()
     for (const zone of offlineZones()) {
       const level = zone.level === 'wide' ? 'wide' : 'detail'
+      if (!this._levels.includes(level)) continue
       const style = { renderer: this._renderers[level], stroke: false, fillColor: STYLES[level].color, fillOpacity: 1, interactive: false }
+      // la generale ha anche il bordo tratteggiato: si distingue dal dettaglio
+      const outline = level === 'wide' ? { renderer: this._renderers.wideLine, fill: false, color: STYLES.wide.color, weight: 1.5, dashArray: '6 6', opacity: 0.9, interactive: false } : null
       if (zone.kind === 'polygon') {
-        L.polygon(zone.points.map((p) => [p.lat, p.lon]), style).addTo(this._group)
+        const ll = zone.points.map((p) => [p.lat, p.lon])
+        L.polygon(ll, style).addTo(this._group)
+        if (outline) L.polygon(ll, outline).addTo(this._group)
         continue
       }
       if (zone.kind === 'area') {
         L.rectangle(zone.bounds, style).addTo(this._group)
+        if (outline) L.rectangle(zone.bounds, outline).addTo(this._group)
         continue
       }
       const { points, bufferM } = zone
