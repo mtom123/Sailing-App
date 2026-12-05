@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { Phone, Radio } from 'lucide-react'
 import { useAppStore } from '../store/useAppStore.js'
 import { formatCoord } from '../lib/geo.js'
@@ -133,23 +133,32 @@ export function spokenPos(lat, lon, lang) {
   }
   const a = part(lat, true)
   const b = part(lon, false)
-  return { spoken: `${a.spoken} — ${b.spoken}`, written: `${a.written}  ${b.written}` }
+  return { lat: a.spoken, lon: b.spoken, written: `${a.written}  ${b.written}` }
 }
 
+/*
+ * Testo da leggere, una voce per riga: [{ k: etichetta, t: testo }].
+ * MAYDAY (schema GMDSS): chiamata (MAYDAY ×3, QUI nome ×3, nominativo,
+ * MMSI), poi il messaggio (MAYDAY, nome, nominativo e MMSI di nuovo,
+ * posizione, pericolo, assistenza, altre informazioni), PASSO.
+ * PAN PAN e SÉCURITÉ: a tutte le stazioni, chi siamo, e il messaggio.
+ */
 export function script({ type, nature, other, aboard, extra, lang }, boat, pos) {
   const it = lang === 'it'
   const name = (boat.vesselName || (it ? 'nome della barca' : 'vessel name')).toUpperCase()
   const kind = it ? 'barca a vela' : 'sailing yacht'
   const cs = boat.callSign ? `${it ? 'nominativo' : 'call sign'} ${spell(boat.callSign)}` : null
   const mmsi = boat.mmsi ? `MMSI ${digits(boat.mmsi)}` : null
-  const n = NATURES.find((x) => x.id === nature) || NATURES[0]
+  const n = NATURES.find((x) => x.id === nature) || naturesOf(type)[0] || NATURES[0]
   const what = (nature === 'other' ? other : it ? n.it : n.en) || (it ? '(natura del pericolo)' : '(nature of distress)')
   const signal = type === 'mayday' ? 'MAYDAY' : type === 'medico' ? 'PAN PAN MEDICO' : type === 'securite' ? 'SÉCURITÉ' : 'PAN PAN'
-  const posLine = pos
-    ? `${it ? 'POSIZIONE' : 'MY POSITION'} ${pos.spoken}`
-    : it
-      ? 'POSIZIONE: (GPS non disponibile: dire dove si è, rilevamento e distanza da un punto noto)'
-      : 'MY POSITION: (no GPS: bearing and distance from a known point)'
+  const posWord = type === 'securite' ? (it ? 'IN POSIZIONE' : 'IN POSITION') : it ? 'POSIZIONE' : 'MY POSITION'
+  const position = pos
+    ? [
+        { k: 'Posizione', t: `${posWord} ${pos.lat}`, spoken: true },
+        { k: '', t: pos.lon, spoken: true },
+      ]
+    : [{ k: 'Posizione', t: it ? `${posWord}: (GPS non disponibile: dove si è, rilevamento e distanza da un punto noto)` : `${posWord}: (no GPS: bearing and distance from a known point)`, spoken: true }]
   const help =
     type === 'mayday'
       ? it
@@ -162,44 +171,46 @@ export function script({ type, nature, other, aboard, extra, lang }, boat, pos) 
         : it
           ? 'Richiediamo assistenza'
           : 'I require assistance'
-  // Sécurité: chi siamo, l'avviso, dove; niente richiesta di assistenza
-  if (type === 'securite') {
-    return [
-      `${signal} ${signal} ${signal}`,
-      it ? 'A TUTTE LE STAZIONI, A TUTTE LE STAZIONI, A TUTTE LE STAZIONI' : 'ALL STATIONS ALL STATIONS ALL STATIONS',
-      `${it ? 'QUI' : 'THIS IS'} ${kind} ${name} ${name} ${name}`,
-      [cs, mmsi].filter(Boolean).join(', '),
-      what.toUpperCase(),
-      pos ? `${it ? 'IN POSIZIONE' : 'IN POSITION'} ${pos.spoken}` : it ? 'IN POSIZIONE: (dove, rilevamento e distanza da un punto noto)' : 'IN POSITION: (bearing and distance from a known point)',
-      extra?.trim() || null,
-      it ? 'PASSO E CHIUDO' : 'OUT',
-    ]
-      .filter(Boolean)
-      .map((l) => (l.startsWith('IN POS') ? l : sayNumbers(l, it)))
-  }
   const loa = boat.loaM ? `${String(boat.loaM).replace('.', it ? ',' : '.')} ${it ? 'metri' : 'metres'}` : null
   const desc = boat.rescueDescription?.trim() || [boat.name, loa].filter(Boolean).join(', ')
-  const lines = []
-  if (type === 'mayday') {
-    lines.push('MAYDAY MAYDAY MAYDAY')
-    lines.push(`${it ? 'QUI' : 'THIS IS'} ${kind} ${name} ${name} ${name}`)
-    lines.push([cs, mmsi].filter(Boolean).join(', '))
-    lines.push(`MAYDAY ${name}${boat.callSign ? `, ${spell(boat.callSign)}` : ''}`)
+  const allStations = { k: 'A chi', t: it ? 'A TUTTE LE STAZIONI, A TUTTE LE STAZIONI, A TUTTE LE STAZIONI' : 'ALL STATIONS ALL STATIONS ALL STATIONS' }
+  const whoAreWe = [
+    { k: 'Nome', t: `${it ? 'QUI' : 'THIS IS'} ${kind} ${name} ${name} ${name}` },
+    cs && { k: 'Nominativo', t: cs },
+    mmsi && { k: 'MMSI', t: mmsi },
+  ]
+  let items
+  if (type === 'securite') {
+    items = [
+      { k: 'Chiamata', t: `${signal} ${signal} ${signal}` },
+      allStations,
+      ...whoAreWe,
+      { k: 'Avviso', t: what.toUpperCase() },
+      ...position,
+      extra?.trim() && { k: 'Altro', t: extra.trim() },
+      { k: 'Fine', t: it ? 'PASSO E CHIUDO' : 'OUT' },
+    ]
   } else {
-    lines.push(`${signal} ${signal} ${signal}`)
-    lines.push(it ? 'A TUTTE LE STAZIONI, A TUTTE LE STAZIONI, A TUTTE LE STAZIONI' : 'ALL STATIONS ALL STATIONS ALL STATIONS')
-    lines.push(`${it ? 'QUI' : 'THIS IS'} ${kind} ${name} ${name} ${name}`)
-    lines.push([cs, mmsi].filter(Boolean).join(', '))
+    items = [{ k: 'Chiamata', t: `${signal} ${signal} ${signal}` }]
+    if (type === 'mayday') {
+      items.push(...whoAreWe)
+      // il messaggio: MAYDAY, e di nuovo nome, nominativo e MMSI
+      items.push({ k: 'Messaggio', t: 'MAYDAY' }, { k: 'Nome', t: name }, cs && { k: 'Nominativo', t: cs }, mmsi && { k: 'MMSI', t: mmsi })
+    } else {
+      items.push(allStations, ...whoAreWe)
+    }
+    items.push(
+      ...position,
+      { k: 'Motivo', t: what.toUpperCase() },
+      { k: 'Richiesta', t: help },
+      aboard && { k: 'A bordo', t: it ? `${aboard} persone a bordo` : `${aboard} persons on board` },
+      desc && { k: 'Barca', t: desc },
+      extra?.trim() && { k: 'Altro', t: extra.trim() },
+      { k: 'Fine', t: it ? 'PASSO' : 'OVER' }
+    )
   }
-  lines.push(posLine)
-  lines.push(what.toUpperCase())
-  lines.push(help)
-  if (aboard) lines.push(it ? `${aboard} persone a bordo` : `${aboard} persons on board`)
-  if (desc) lines.push(desc)
-  if (extra?.trim()) lines.push(extra.trim())
-  lines.push(it ? 'PASSO' : 'OVER')
   // tutti i numeri a cifre, come si dicono in radio (la posizione lo è già)
-  return lines.filter(Boolean).map((l) => (l === posLine ? l : sayNumbers(l, it)))
+  return items.filter(Boolean).map((l) => (l.spoken ? l : { ...l, t: sayNumbers(l.t, it) }))
 }
 
 let lastPreset = null
@@ -301,11 +312,15 @@ export function DistressPanel({ geo, mob, onMedical, preset }) {
       </div>
       {/* Grande e a righe brevi: si legge al microfono una riga alla volta */}
       <div className="rounded-md border-2 border-danger bg-panel px-3 py-2.5 text-[calc(15px*var(--fs))] font-semibold leading-snug text-paper">
-        {lines.map((l, i) => (
-          <div key={i} className={i === 0 ? 'text-danger' : ''}>
-            {l}
-          </div>
-        ))}
+        {/* una voce per riga, con l'etichetta a sinistra */}
+        <div className="grid grid-cols-[auto_1fr] items-baseline gap-x-2.5 gap-y-1">
+          {lines.map((l, i) => (
+            <Fragment key={i}>
+              <span className="text-[calc(9px*var(--fs))] font-bold uppercase tracking-wider text-fog">{l.k}</span>
+              <span className={i === 0 ? 'text-danger' : ''}>{l.t}</span>
+            </Fragment>
+          ))}
+        </div>
       </div>
       {pos && <div className="font-mono text-[calc(11px*var(--fs))] text-fog">Posizione in cifre: {pos.written}</div>}
       {!gps && <div className="text-[calc(10px*var(--fs))] text-warn">GPS non disponibile: la posizione non è nel testo.</div>}
