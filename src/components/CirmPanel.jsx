@@ -100,6 +100,12 @@ function position(geo, boat, now) {
   ]
 }
 
+// Telefoni per farsi richiamare: i due salvati nelle impostazioni (si possono
+// togliere da questa richiesta) e uno in più scritto qui
+function phonesOf(d, boat) {
+  return [!d.skipMine && boat.phoneMine?.trim(), !d.skipWife && boat.phoneWife?.trim(), d.phone?.trim()].filter(Boolean).join(', ')
+}
+
 function requestText(d, geo, boat, now) {
   const name = (boat.vesselName || 'senza nome').toUpperCase()
   const lines = [
@@ -111,7 +117,7 @@ function requestText(d, geo, boat, now) {
     line('Destinazione', d.to),
     line('Arrivo previsto', d.eta),
     line('Persone a bordo', d.aboard),
-    line('Telefono a bordo per richiamarci', d.phone),
+    line('Telefoni per richiamarci', phonesOf(d, boat)),
     '',
     'PAZIENTE',
     line('Età', d.age, ' anni'),
@@ -146,7 +152,7 @@ function updateText(d, geo, boat, now) {
     '',
     line('Andamento', d.evolution),
     line('Farmaci somministrati', d.given),
-    line('Telefono a bordo', d.phone),
+    line('Telefoni per richiamarci', phonesOf(d, boat)),
   ]
   return lines.filter((l) => l != null).join('\r\n')
 }
@@ -276,9 +282,33 @@ export default function CirmPanel({ geo, route, onSos }) {
         <Field label="Persone a bordo">
           <input className={input} inputMode="numeric" value={d.aboard} onChange={(e) => set({ aboard: e.target.value })} />
         </Field>
-        <Field label="Telefono a bordo per richiamarvi" className="col-span-2">
-          <input className={input} inputMode="tel" value={d.phone} onChange={(e) => set({ phone: e.target.value })} />
-        </Field>
+      </div>
+      <div className="flex flex-col gap-1 text-[calc(10px*var(--fs))] text-fog">
+        Telefoni per richiamarvi
+        {(boat.phoneMine?.trim() || boat.phoneWife?.trim()) && (
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              ['skipMine', 'Il mio', boat.phoneMine],
+              ['skipWife', 'Mia moglie', boat.phoneWife],
+            ]
+              .filter(([, , n]) => n?.trim())
+              .map(([key, who, n]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => set({ [key]: !d[key] })}
+                  className={`touch rounded-full border px-2.5 py-1.5 text-[calc(10px*var(--fs))] ${d[key] ? 'border-line text-fog line-through' : 'border-phos bg-phos/15 text-phos'}`}
+                >
+                  {d[key] ? '' : '✓ '}
+                  {who} · {n.trim()}
+                </button>
+              ))}
+          </div>
+        )}
+        <input className={input} inputMode="tel" placeholder="un altro numero" value={d.phone} onChange={(e) => set({ phone: e.target.value })} />
+        {!boat.phoneMine?.trim() && !boat.phoneWife?.trim() && (
+          <span className="leading-snug">Il tuo numero e quello di tua moglie: salvali una volta in Impostazioni → Configurazione barca.</span>
+        )}
       </div>
 
       <div className="label pt-1">Paziente</div>

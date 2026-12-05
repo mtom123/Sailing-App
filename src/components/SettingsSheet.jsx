@@ -434,6 +434,26 @@ export default function SettingsSheet({
               placeholder={`in inglese, per il testo in inglese: ${boat.name || 'sailing yacht'}, ${boat.loaM || 12} m, white hull, liferaft for 6, EPIRB`}
               className="mb-3 w-full rounded-md border border-line bg-surface px-2 py-2 text-xs text-paper outline-none focus:border-phos"
             />
+            <div className="label pb-1">Telefoni di bordo (per farsi richiamare dal CIRM)</div>
+            <div className="mb-1 grid grid-cols-2 gap-1.5">
+              {[
+                ['phoneMine', 'il mio telefono'],
+                ['phoneWife', 'telefono di mia moglie'],
+              ].map(([key, placeholder]) => (
+                <input
+                  key={key}
+                  type="tel"
+                  inputMode="tel"
+                  value={boat[key] ?? ''}
+                  onChange={(e) => setBoat({ [key]: e.target.value })}
+                  placeholder={placeholder}
+                  className="min-w-0 rounded-md border border-line bg-surface px-2 py-2 text-xs text-paper outline-none focus:border-phos"
+                />
+              ))}
+            </div>
+            <div className="pb-3 text-[calc(9px*var(--fs))] leading-snug text-fog">
+              Entrano già pronti nelle richieste al CIRM. Restano solo su questo dispositivo.
+            </div>
             <div className="label pb-1">Prova chiamata (i pulsanti telefono di SOS partono da questo iPad?)</div>
             <div className="mb-1 flex items-center gap-1.5">
               <input
