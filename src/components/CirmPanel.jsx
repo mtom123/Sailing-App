@@ -73,8 +73,8 @@ function ageFrom(birth, now = new Date()) {
 
 // ---------------------------------------------------- dalla rotta
 // Nome di un punto della rotta da dire al CIRM: il nome dato al waypoint, un
-// mio marker o un ancoraggio vicini, il paese più vicino (OpenStreetMap, con
-// la rete), sennò le coordinate
+// mio marker o un ancoraggio vicini, il comune (OpenStreetMap, con la rete;
+// il comune e non la frazione, che può confondere), sennò le coordinate
 const near = (p, list, maxM) => {
   let best = null
   for (const q of list) {
@@ -94,7 +94,8 @@ async function placeName(p, marks) {
     clearTimeout(t)
     const j = await r.json()
     const a = j?.address || {}
-    const town = a.village || a.town || a.city || a.hamlet || a.suburb || a.municipality
+    // il comune prima della frazione: "Portoferraio", non "San Giovanni"
+    const town = a.city || a.town || a.municipality || a.village || a.hamlet || a.suburb
     if (town) return `presso ${town}`
   } catch {
     // senza rete: le coordinate
