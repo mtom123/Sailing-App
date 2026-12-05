@@ -57,6 +57,7 @@ import {
   Search,
   LifeBuoy,
   Cross,
+  Route as RouteIcon,
   Moon,
   Navigation2,
   Settings,
@@ -1806,6 +1807,16 @@ export default function MapView({
             <span className="text-[#FFD54F]">⚑ {raceTarget.short}</span>
             {!racePreStart && `VMG ${raceInfo.vmg != null ? raceInfo.vmg.toFixed(1).replace('.', ',') : '--'} kn · `}
             {metersToNm(raceInfo.distM).toFixed(2).replace('.', ',')} nm
+          </button>
+        )}
+        {/* Aggiramento automatico in corso: si vede anche a pannello chiuso */}
+        {(route.autoBusy || (route.autoOn && route.checkingHazards && !route.editing && route.waypoints?.length > 1)) && (
+          <button
+            type="button"
+            onClick={() => setActiveDrawer('route')}
+            className="glass mt-1.5 flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[calc(10px*var(--fs))] font-bold tracking-widest text-phos"
+          >
+            <RouteIcon size={12} /> {route.autoBusy ? `AGGIRO LA ROTTA ${route.autoBusy === '…' ? '' : `· ${route.autoBusy}`}` : 'CONTROLLO LA ROTTA'}
           </button>
         )}
         {offlineDl != null && (

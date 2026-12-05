@@ -99,27 +99,45 @@ function useRouteAdapter(geo) {
     return 'fixed'
   }
 
-  // Aggiramento automatico mentre si traccia la rotta: ogni tratta nuova (un
-  // waypoint aggiunto o inserito) che passa su terra, bassi, scogli, zone
-  // vietate o troppo vicino alla costa si aggira da sola, una alla volta, una
-  // volta sola. Una tratta spostata a mano no: lì decide chi la sposta, e
-  // resta l'avviso con AGGIRA. Nemmeno le tratte di una rotta già fatta che
-  // si riapre in modifica
+  // Aggiramento automatico delle tratte tracciate: ogni tratta nuova (un
+  // waypoint aggiunto o inserito in modifica rotta) che passa su terra, bassi,
+  // scogli, zone vietate o troppo vicino alla costa si aggira da sola, una
+  // alla volta, una volta sola, anche dopo FINE: su una rotta lunga il
+  // controllo e il calcolo finiscono dopo. Una tratta spostata a mano no (lì
+  // decide chi la sposta, e resta l'avviso con AGGIRA); nemmeno le tratte di
+  // una rotta già fatta che si riapre, o arrivata da altrove (MOB, meteo)
   const [autoBusy, setAutoBusy] = useState(null)
   const [narrowNote, setNarrowNote] = useState(null) // margine ridotto (m) nell'ultimo aggiramento
-  const autoTried = useRef(new Set())
-  const autoOn = (boat.routeAuto ?? true) && routeEditing
+  const autoTried = useRef(new Set()) // tratte già viste: non si aggirano più da sole
+  const autoDrawn = useRef(new Set()) // tratte tracciate in modifica rotta: da aggirare
+  const wasEditing = useRef(false)
+  const pairKey = (a, b) => `${a.id}>${b.id}`
+  useEffect(() => {
+    if (routeEditing && !wasEditing.current) {
+      // le tratte che ci sono già quando si entra in modifica restano come sono
+      for (let i = 0; i < waypoints.length - 1; i++) autoTried.current.add(pairKey(waypoints[i], waypoints[i + 1]))
+    } else if (routeEditing) {
+      for (let i = 0; i < waypoints.length - 1; i++) {
+        const key = pairKey(waypoints[i], waypoints[i + 1])
+        if (!autoTried.current.has(key)) autoDrawn.current.add(key)
+      }
+    }
+    if (!routeEditing && wasEditing.current) setNarrowNote((n) => (autoBusy ? n : null))
+    wasEditing.current = routeEditing
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- autoBusy: solo per la nota
+  }, [routeEditing, waypoints])
+  const autoOn = boat.routeAuto ?? true
   useEffect(() => {
     if (!autoOn || autoBusy) return
-    const legKeyOf = (l) => `${l.from.id}>${l.to.id}`
     for (let i = 0; i < waypoints.length - 1; i++) {
       const leg = hazards.legs[i]
       // il risultato deve essere proprio di questa tratta (il controllo arriva dopo le modifiche)
       if (!leg || !leg.from || leg.from.id !== waypoints[i].id || leg.to.id !== waypoints[i + 1].id) continue
       if (leg.from.lat !== waypoints[i].lat || leg.to.lat !== waypoints[i + 1].lat || leg.from.lon !== waypoints[i].lon || leg.to.lon !== waypoints[i + 1].lon) continue
-      const key = legKeyOf(leg)
-      if (autoTried.current.has(key)) continue
+      const key = pairKey(leg.from, leg.to)
+      if (autoTried.current.has(key) || !autoDrawn.current.has(key)) continue
       autoTried.current.add(key) // vista: da qui in poi, se si sposta, decide chi la sposta
+      autoDrawn.current.delete(key)
       if (leg.ok || leg.hazards.some((h) => h.endpoint)) continue // waypoint in zona vietata: va spostato a mano
       setAutoBusy('…')
       fixLeg(i, (text) => setAutoBusy(text), leg).finally(() => setAutoBusy(null))
@@ -127,15 +145,6 @@ function useRouteAdapter(geo) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- fixLeg cambia a ogni render
   }, [autoOn, autoBusy, hazards.legs, waypoints, minDepth, checkOpts])
-  useEffect(() => {
-    if (!routeEditing) {
-      setNarrowNote(null)
-      return
-    }
-    // le tratte che ci sono già quando si entra in modifica restano come sono
-    const wps = useAppStore.getState().routeDraft.waypoints
-    for (let i = 0; i < wps.length - 1; i++) autoTried.current.add(`${wps[i].id}>${wps[i + 1].id}`)
-  }, [routeEditing])
 
   const legs = useMemo(() => routeLegs(waypoints), [waypoints])
   const totalNm = useMemo(() => routeTotalNm(waypoints), [waypoints])

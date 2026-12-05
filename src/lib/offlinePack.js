@@ -30,8 +30,11 @@ const META_KEY = 'timone.offline'
 const BUFFER_M = 1852 // un miglio per lato
 const NEAR_M = 926 // al massimo dettaglio dei segnalamenti, mezzo miglio
 // Lavori in parallelo: con la carta ferma (durante i gesti lo scaricamento
-// aspetta, holdDownloads) 6 richieste piccole alla volta non pesano sull'iPad
-const PARALLEL = 6
+// aspetta, holdDownloads) 8 richieste piccole alla volta non pesano sull'iPad
+const PARALLEL = 8
+// Allo zoom più alto (Carta TIMONE z14, costa z14) basta mezzo miglio per
+// lato: lì si guarda la barca da vicino. Gli altri zoom restano a un miglio
+const CHART_TOP_Z = 15 // zoom Leaflet dei tasselli z14 da 512 px di MapLibre
 const HOLD_MS = 2500
 const rad = Math.PI / 180
 
@@ -404,7 +407,8 @@ async function dataJobs(plan) {
   const jobs = []
   const [w0, w1] = plan.level.water
   for (let z = w0; z <= w1; z++) {
-    for (const t of plan.tiles(z, BUFFER_M)) jobs.push(() => loadWaterTile(t.z, t.x, t.y))
+    const buf = plan.kind === 'route' && z >= 14 ? NEAR_M : BUFFER_M
+    for (const t of plan.tiles(z, buf)) jobs.push(() => loadWaterTile(t.z, t.x, t.y))
   }
   const blocks = new Map()
   const shom = new Set()
@@ -458,7 +462,7 @@ async function planJobs(plan, signal) {
   const urls = [...new Set(rasterUrls(plan))]
   // Carta TIMONE (se è lo sfondo): tasselli fino allo zoom del livello
   const chart = mapLayers.timoneChart
-    ? await chartDownloadJobs((z, ts) => plan.tiles(z, BUFFER_M, ts), plan.level.chart, plan.key, signal).catch(() => [])
+    ? await chartDownloadJobs((z, ts) => plan.tiles(z, plan.kind === 'route' && z >= CHART_TOP_Z ? NEAR_M : BUFFER_M, ts), plan.level.chart, plan.key, signal).catch(() => [])
     : []
   const jobs = [
     ...chart,
