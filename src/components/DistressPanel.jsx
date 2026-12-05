@@ -97,6 +97,7 @@ const EXTRAS = {
     { id: 'raft', it: 'abbandoniamo la barca sulla zattera', en: 'abandoning to the liferaft' },
     { id: 'jackets', it: 'tutti con il giubbotto salvagente', en: 'all wearing lifejackets' },
     { id: 'epirb', it: 'EPIRB attivato', en: 'EPIRB activated' },
+    { id: 'plb', it: 'PLB attivato', en: 'PLB activated' },
     { id: 'flares', it: 'abbiamo razzi, li accendiamo quando vi vediamo', en: 'we have flares, will fire when we see you' },
     { id: 'drift', it: 'deriviamo verso la costa', en: 'drifting towards the shore' },
     { id: 'injured', it: 'ci sono feriti a bordo', en: 'injured persons on board' },
@@ -456,6 +457,35 @@ export function DistressPanel({ geo, mob, onMedical, preset }) {
         />
       </label>
       {d.nature === 'other' && <TrNote tr={trOther} />}
+      <div className="label pt-1">Da aggiungere al testo</div>
+      <div className="grid grid-cols-3 gap-1.5">
+        <label className="flex flex-col gap-0.5 text-[calc(10px*var(--fs))] text-fog">
+          Persone a bordo
+          <input className={input} inputMode="numeric" value={d.aboard} onChange={(e) => set({ aboard: e.target.value })} />
+        </label>
+        <label className="col-span-2 flex flex-col gap-0.5 text-[calc(10px*var(--fs))] text-fog">
+          Altre informazioni
+          <input className={input} placeholder="scrivi tu, o tocca una frase qui sotto" value={d.extra} onChange={(e) => set({ extra: e.target.value })} />
+        </label>
+      </div>
+      <TrNote tr={trExtra} />
+      {/* Frasi pronte: un tocco le aggiunge al testo, un altro le toglie */}
+      <div className="flex flex-wrap gap-1.5">
+        {(EXTRAS[d.type] || []).map((x) => {
+          const on = (d.extras || []).includes(x.id)
+          return (
+            <button
+              key={x.id}
+              type="button"
+              onClick={() => set({ extras: on ? d.extras.filter((id) => id !== x.id) : [...(d.extras || []), x.id] })}
+              className={`touch rounded-full border px-2.5 py-1.5 text-left text-[calc(10px*var(--fs))] ${on ? 'border-phos bg-phos/15 text-phos' : 'border-line text-paper'}`}
+            >
+              {on ? '✓ ' : '+ '}
+              {d.lang === 'it' ? x.it : x.en}
+            </button>
+          )
+        })}
+      </div>
       <div className="flex items-center gap-2 pt-1">
         <span className="label">Da leggere</span>
         <span className="ml-auto flex gap-1">
@@ -494,36 +524,6 @@ export function DistressPanel({ geo, mob, onMedical, preset }) {
       </div>
       {pos && <div className="font-mono text-[calc(11px*var(--fs))] text-fog">Posizione in cifre: {pos.written}</div>}
       {!gps && <div className="text-[calc(10px*var(--fs))] text-warn">GPS non disponibile: la posizione non è nel testo.</div>}
-      <div className="label pt-1">Da aggiungere al testo</div>
-      <div className="grid grid-cols-3 gap-1.5">
-        <label className="flex flex-col gap-0.5 text-[calc(10px*var(--fs))] text-fog">
-          Persone a bordo
-          <input className={input} inputMode="numeric" value={d.aboard} onChange={(e) => set({ aboard: e.target.value })} />
-        </label>
-        <label className="col-span-2 flex flex-col gap-0.5 text-[calc(10px*var(--fs))] text-fog">
-          Altre informazioni
-          <input className={input} placeholder="scrivi tu, o tocca una frase qui sotto" value={d.extra} onChange={(e) => set({ extra: e.target.value })} />
-        </label>
-      </div>
-      <TrNote tr={trExtra} />
-      {/* Frasi pronte: un tocco le aggiunge al testo, un altro le toglie */}
-      <div className="flex flex-wrap gap-1.5">
-        {(EXTRAS[d.type] || []).map((x) => {
-          const on = (d.extras || []).includes(x.id)
-          return (
-            <button
-              key={x.id}
-              type="button"
-              onClick={() => set({ extras: on ? d.extras.filter((id) => id !== x.id) : [...(d.extras || []), x.id] })}
-              className={`touch rounded-full border px-2.5 py-1.5 text-left text-[calc(10px*var(--fs))] ${on ? 'border-phos bg-phos/15 text-phos' : 'border-line text-paper'}`}
-            >
-              {on ? '✓ ' : '+ '}
-              {d.lang === 'it' ? x.it : x.en}
-            </button>
-          )
-        })}
-      </div>
-
       {mob && d.nature === 'mob' && (
         <div className="text-[calc(10px*var(--fs))] text-fog">
           Uomo in acqua dalle {new Date(mob.ts).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })} a{' '}
