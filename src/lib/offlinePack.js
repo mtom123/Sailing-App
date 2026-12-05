@@ -353,6 +353,59 @@ export function offlineZones() {
   return zones
 }
 
+/*
+ * La rotta è già tutta dentro zone scaricate in dettaglio (zone, poligoni o
+ * fasce di altre rotte)? Ogni punto della rotta, ogni 300 m, e i punti a
+ * mezzo miglio da lui nelle quattro direzioni devono stare in una di esse.
+ * La sola base generale non basta: non ha gli zoom di dettaglio.
+ */
+const COVER_STEP_M = 300
+function inPolygonLL(pts, lat, lon) {
+  let inside = false
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const a = pts[i]
+    const b = pts[j]
+    if (a.lat > lat !== b.lat > lat && lon < ((b.lon - a.lon) * (lat - a.lat)) / (b.lat - a.lat) + a.lon) inside = !inside
+  }
+  return inside
+}
+function nearRoute(route, lat, lon, maxM) {
+  const k = 111320
+  const cos = Math.cos((lat * Math.PI) / 180)
+  for (let i = 1; i < route.length; i++) {
+    const ax = (route[i - 1].lon - lon) * k * cos
+    const ay = (route[i - 1].lat - lat) * k
+    const bx = (route[i].lon - lon) * k * cos
+    const by = (route[i].lat - lat) * k
+    const vx = bx - ax
+    const vy = by - ay
+    const t = Math.max(0, Math.min(1, -(ax * vx + ay * vy) / (vx * vx + vy * vy || 1)))
+    if (Math.hypot(ax + t * vx, ay + t * vy) <= maxM) return true
+  }
+  return false
+}
+export function routeCovered(points) {
+  if (points.length < 2) return false
+  const zones = offlineZones().filter((z) => z.level !== 'wide')
+  if (!zones.length) return false
+  const inAny = (lat, lon) =>
+    zones.some((z) =>
+      z.kind === 'area'
+        ? z.bounds.contains([lat, lon])
+        : z.kind === 'polygon'
+          ? inPolygonLL(z.points, lat, lon)
+          : nearRoute(z.points, lat, lon, z.bufferM - NEAR_M)
+    )
+  const dLat = NEAR_M / 111320
+  for (const p of samples(points, COVER_STEP_M)) {
+    const dLon = NEAR_M / (111320 * Math.cos((p.lat * Math.PI) / 180))
+    for (const [la, lo] of [[p.lat, p.lon], [p.lat + dLat, p.lon], [p.lat - dLat, p.lon], [p.lat, p.lon + dLon], [p.lat, p.lon - dLon]]) {
+      if (!inAny(la, lo)) return false
+    }
+  }
+  return true
+}
+
 /** Scaricamento già fatto per questa rotta: { at, bytes, items, failed } o null */
 export function offlineInfo(points) {
   return points.length >= 2 ? readMeta()[routeKey(points)] || null : null

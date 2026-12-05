@@ -216,7 +216,7 @@ function OfflineBox({ offline }) {
   return (
     <div className="border-b border-line px-3 py-2">
       <div className="flex items-center gap-2">
-        <CloudDownload size={14} className={status === 'done' || info ? 'text-phos' : 'text-fog'} />
+        <CloudDownload size={14} className={status === 'done' || status === 'covered' || info ? 'text-phos' : 'text-fog'} />
         <span className="label">Carta offline</span>
         <span className="ml-auto flex gap-1.5">
           {status === 'running' ? (
@@ -225,7 +225,7 @@ function OfflineBox({ offline }) {
             </button>
           ) : (
             <button type="button" onClick={offline.start} className={`${btn} border-phos bg-phos/10 text-phos`}>
-              {info ? 'AGGIORNA' : 'SCARICA'}
+              {info ? 'AGGIORNA' : status === 'covered' ? 'SCARICA COMUNQUE' : 'SCARICA'}
             </button>
           )}
         </span>
@@ -247,6 +247,11 @@ function OfflineBox({ offline }) {
         </div>
       )}
       {status === 'error' && <div className="pt-1 text-[calc(10px*var(--fs))] text-danger">Errore: {error}</div>}
+      {status === 'covered' && (
+        <div className="pt-1 text-[calc(10px*var(--fs))] leading-relaxed text-fog">
+          Già dentro le zone scaricate in dettaglio: c'è anche offline, niente da scaricare.
+        </div>
+      )}
       {status === 'idle' && !info && (
         <div className="pt-1 text-[calc(10px*var(--fs))] leading-relaxed text-fog">
           Si scarica da sola con la rete: segnalamenti, isobate, profondità e costa per un miglio attorno alla rotta.

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { downloadCorridor, offlineInfo } from '../lib/offlinePack.js'
+import { OFFLINE_EVENT, downloadCorridor, offlineInfo, routeCovered } from '../lib/offlinePack.js'
 
 /*
  * Carta offline per la rotta in uso: appena la rotta è pronta (2+ waypoint,
  * fuori dalla modifica) e c'è rete, scarica da sola la fascia attorno ai
- * tratti, una volta per rotta. Si può anche lanciare o annullare a mano.
+ * tratti, una volta per rotta. Se la rotta è già tutta dentro zone scaricate
+ * in dettaglio non scarica (stato 'covered'). Si può anche lanciare o
+ * annullare a mano.
  */
 
 const AUTO_DELAY_MS = 3000
@@ -45,20 +47,34 @@ export default function useOfflineRoute(waypoints, { editing }) {
 
   const cancel = useCallback(() => {
     ctrlRef.current?.abort()
-    setState({ status: 'idle', progress: null, info: offlineInfo(pointsRef.current), error: null })
+    setState(idleState())
   }, [])
 
-  // Rotta cambiata: si ferma lo scaricamento in corso e si rilegge lo stato
+  // Rotta cambiata (o nuove zone scaricate): si ferma lo scaricamento in
+  // corso e si rilegge lo stato; già coperta dalle zone in dettaglio?
+  const idleState = () => {
+    const pts = pointsRef.current
+    const info = offlineInfo(pts)
+    return { status: !info && routeCovered(pts) ? 'covered' : 'idle', progress: null, info, error: null }
+  }
   useEffect(() => {
     ctrlRef.current?.abort()
-    setState({ status: 'idle', progress: null, info: offlineInfo(pointsRef.current), error: null })
+    setState(idleState())
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])
+  useEffect(() => {
+    const onZones = () => setState((s) => (s.status === 'running' ? s : idleState()))
+    window.addEventListener(OFFLINE_EVENT, onZones)
+    return () => window.removeEventListener(OFFLINE_EVENT, onZones)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // Automatico: rotta stabile, online, mai scaricata. Non per la rotta MOB:
   // è un'emergenza, e la stima di deriva la sposta di continuo
   const isMob = waypoints.some((w) => String(w.id).startsWith('mob-'))
   useEffect(() => {
     if (editing || isMob || pointsRef.current.length < 2 || !navigator.onLine || offlineInfo(pointsRef.current)) return undefined
+    if (routeCovered(pointsRef.current)) return undefined // già nelle zone scaricate
     const timer = setTimeout(start, AUTO_DELAY_MS)
     return () => clearTimeout(timer)
   }, [key, editing, isMob, start])
