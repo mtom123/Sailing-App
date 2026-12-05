@@ -175,7 +175,16 @@ export function script({ type, nature, other, aboard, extra, lang }, boat, pos) 
         : it
           ? 'Richiediamo assistenza'
           : 'I require assistance'
-  const loa = boat.loaM ? `${String(boat.loaM).replace('.', it ? ',' : '.')} ${it ? 'metri' : 'metres'}` : null
+  // Lunghezza a parole come si dice: 12 metri e 50 (non cifra per cifra)
+  const loaM = Number(boat.loaM)
+  const loa = loaM
+    ? (() => {
+        const m = Math.floor(loaM)
+        const cm = Math.round((loaM - m) * 100)
+        if (!cm) return `${m} ${it ? 'metri' : 'metres'}`
+        return it ? `${m} metri e ${String(cm).padStart(2, '0')}` : `${m} point ${String(cm).replace(/0$/, '')} metres`
+      })()
+    : null
   // Descrizione scritta dall'utente, nella lingua del testo; sennò modello e lunghezza
   const own = (it ? boat.rescueDescription : boat.rescueDescriptionEn)?.trim()
   const desc = own || [boat.name, loa].filter(Boolean).join(', ')
@@ -210,13 +219,14 @@ export function script({ type, nature, other, aboard, extra, lang }, boat, pos) 
       { k: 'Motivo', t: what.toUpperCase(), alert: true },
       { k: 'Richiesta', t: help },
       aboard && { k: 'A bordo', t: it ? `${aboard} persone a bordo` : `${aboard} persons on board` },
-      desc && { k: 'Barca', t: desc },
+      // modello e lunghezza come si dicono (Dufour 41, 12 metri e 50): niente cifre staccate
+      desc && { k: 'Barca', t: desc, plain: true },
       extra?.trim() && { k: 'Altro', t: extra.trim() },
       { k: 'Fine', t: it ? 'PASSO' : 'OVER', b: true }
     )
   }
   // tutti i numeri a cifre, come si dicono in radio (la posizione lo è già)
-  return items.filter(Boolean).map((l) => (l.spoken ? l : { ...l, t: sayNumbers(l.t, it) }))
+  return items.filter(Boolean).map((l) => (l.spoken || l.plain ? l : { ...l, t: sayNumbers(l.t, it) }))
 }
 
 let lastPreset = null
