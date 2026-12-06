@@ -169,9 +169,8 @@ function legPenalty(tws, twa, wave, gust) {
   return p
 }
 
-// Velocità utile a vela lungo una rotta: dentro l'angolo di bolina o di poppa
-// migliore si bordeggia sulle due mure attorno alla linea, e vale la VMG
-function madeGoodKn(polarKey, tws, twa) {
+// Angoli di bolina e di poppa con la VMG migliore per un vento
+function bestAngles(polarKey, tws) {
   const rad = Math.PI / 180
   let up = { vmg: 0, angle: 0 }
   let down = { vmg: 0, angle: 180 }
@@ -180,6 +179,14 @@ function madeGoodKn(polarKey, tws, twa) {
     if (vmg > up.vmg) up = { vmg, angle: a }
     if (-vmg > down.vmg) down = { vmg: -vmg, angle: a }
   }
+  return { up, down }
+}
+
+// Velocità utile a vela lungo una rotta: dentro l'angolo di bolina o di poppa
+// migliore si bordeggia sulle due mure attorno alla linea, e vale la VMG
+function madeGoodKn(polarKey, tws, twa) {
+  const rad = Math.PI / 180
+  const { up, down } = bestAngles(polarKey, tws)
   let kn = solvePolar(polarKey, tws, twa)
   if (twa < up.angle) kn = up.vmg / Math.cos(twa * rad)
   else if (twa > down.angle) kn = down.vmg / -Math.cos(twa * rad)
@@ -188,31 +195,45 @@ function madeGoodKn(polarKey, tws, twa) {
 
 /*
  * Come si muove la barca. mode: 'sail' polari, 'motor' sempre a motore, 'hybrid'
- * a vela, a motore quando verso quella rotta si fa meno di motorBelowKn. A motore
+ * a vela, a motore quando lungo la congiungente partenza–arrivo si farebbe meno di
+ * motorBelowKn. Non la prua né la direzione dell'arrivo da ogni punto: piegare la
+ * rotta di pochi gradi o spostarsi di lato bastava ad accendere il motore, che va
+ * più forte della soglia, e la rotta usciva spezzata senza motivo. A motore
  * il vento non conta e l'onda frena: stima da tarare, un 12% per metro oltre il
  * mezzo metro, mai sotto metà velocità.
  */
 function makeDrive(polarKey, { mode = 'sail', motorKn = MOTOR_KN, motorBelowKn = 4 } = {}) {
   const motorSpeed = (wave) => motorKn * Math.max(0.5, 1 - 0.12 * Math.max(0, wave - 0.5))
   const seen = new Map()
+  const angles = new Map()
   const madeGood = (tws, twa) => {
     const key = `${Math.round(tws)}|${Math.round(twa / 5)}`
     if (!seen.has(key)) seen.set(key, madeGoodKn(polarKey, tws, twa))
     return seen.get(key)
   }
-  const usesMotor = (tws, twa) => mode === 'motor' || tws < 1 || (mode === 'hybrid' && madeGood(tws, twa) < motorBelowKn)
+  // goalTwa: angolo del vento sulla congiungente partenza–arrivo
+  const usesMotor = (tws, goalTwa) => mode === 'motor' || tws < 1 || (mode === 'hybrid' && madeGood(tws, goalTwa) < motorBelowKn)
   return {
     mode,
     /** Velocità lungo la prua (ricerca); 0 se a vela di lì non si passa. */
-    heading(tws, twa, wave) {
-      if (usesMotor(tws, twa)) return { kn: motorSpeed(wave), motor: true }
+    heading(tws, twa, wave, goalTwa = twa) {
+      if (usesMotor(tws, goalTwa)) return { kn: motorSpeed(wave), motor: true }
       const kn = solvePolar(polarKey, tws, twa)
       // Con un filo di vento si avanza piano: scartare tutte le prue chiudeva la ricerca
       return { kn: tws < LIGHT_AIR_KN ? Math.max(kn, 0.5) : kn, motor: false }
     },
+    /** Angolo dei bordi se a vela la linea sta dentro la bolina o la poppa piena, se no null. */
+    boardAngle(tws, twa) {
+      const key = Math.round(tws)
+      if (!angles.has(key)) angles.set(key, bestAngles(polarKey, key))
+      const { up, down } = angles.get(key)
+      if (twa < up.angle - 3) return up.angle
+      if (twa > down.angle + 3) return down.angle
+      return null
+    },
     /** Velocità lungo una linea, bordi compresi (tempi finali). */
-    line(tws, twa, wave) {
-      if (usesMotor(tws, twa)) return { kn: motorSpeed(wave), motor: true }
+    line(tws, twa, wave, goalTwa = twa) {
+      if (usesMotor(tws, goalTwa)) return { kn: motorSpeed(wave), motor: true }
       return { kn: madeGood(tws, twa), motor: false }
     },
   }
@@ -234,6 +255,7 @@ function sailLine(points, { grib, currentField, drive, departureMs }, weight, li
   let overH = 0
   let maxWind = 0
   let maxWave = 0
+  const rhumb = bearing(points[0].lat, points[0].lon, points[points.length - 1].lat, points[points.length - 1].lon)
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1]
     const b = points[i]
@@ -248,7 +270,8 @@ function sailLine(points, { grib, currentField, drive, departureMs }, weight, li
       const current = currentField ? sampleCurrent(currentField, pos.lat, pos.lon, t) : { speed: 0, dir: 0 }
       const twa = Math.abs(((wind.dir - course + 540) % 360) - 180)
       const drift = current.speed * Math.cos(((current.dir - course) * Math.PI) / 180)
-      const move = drive.line(wind.speed, twa, wave)
+      const goalTwa = Math.abs(((wind.dir - rhumb + 540) % 360) - 180)
+      const move = drive.line(wind.speed, twa, wave, goalTwa)
       const ground = Math.max(0.5, move.kn + drift)
       const stepNm = Math.min(left, ground * 0.5)
       const hours = stepNm / ground
@@ -265,6 +288,76 @@ function sailLine(points, { grib, currentField, drive, departureMs }, weight, li
   }
   const hours = (t - departureMs) / 3600000
   return { etaMs: t, hours, distNm, comfort: rough / Math.max(hours, 0.01), motorH, maxWind, maxWave, cost: hours + weight * rough + overH * 50 }
+}
+
+const TACK_MIN_NM = 0.3
+
+/*
+ * I bordi di un tratto controvento (o in poppa piena) da A a B, alle due mure
+ * dell'angolo migliore: prima un bordo solo per mura; se tocca terra, fino a 8
+ * zig-zag più stretti. null se nemmeno così si sta in acqua.
+ */
+function tackLeg(a, b, windDir, angle, land) {
+  const rad = Math.PI / 180
+  const cos = Math.cos(((a.lat + b.lat) / 2) * rad)
+  const dx = (b.lon - a.lon) * 60 * cos
+  const dy = (b.lat - a.lat) * 60
+  const u1 = { x: Math.sin((windDir + angle) * rad), y: Math.cos((windDir + angle) * rad) }
+  const u2 = { x: Math.sin((windDir - angle) * rad), y: Math.cos((windDir - angle) * rad) }
+  const det = u1.x * u2.y - u2.x * u1.y
+  if (Math.abs(det) < 1e-6) return null
+  const s1 = (dx * u2.y - u2.x * dy) / det
+  const s2 = (u1.x * dy - dx * u1.y) / det
+  if (s1 < 0 || s2 < 0) return null
+  const at = (x, y) => ({ lat: a.lat + y / 60, lon: a.lon + x / 60 / cos })
+  const boardNm = Math.min(s1, s2)
+  for (let n = 1; n <= 8 && boardNm / n >= TACK_MIN_NM / 2; n++) {
+    for (const [first, sf, second, ss] of [[u1, s1, u2, s2], [u2, s2, u1, s1]]) {
+      // Con più bordi lo zig-zag sta a cavallo della linea: mezzo bordo all'inizio e alla fine
+      const boards = n === 1 ? [[first, sf], [second, ss]] : [[first, sf / (2 * n)]]
+      for (let k = 1; n > 1 && k < 2 * n; k++) boards.push(k % 2 ? [second, ss / n] : [first, sf / n])
+      if (n > 1) boards.push([first, sf / (2 * n)])
+      let x = 0
+      let y = 0
+      const pts = []
+      for (const [u, len] of boards.slice(0, -1)) {
+        x += u.x * len
+        y += u.y * len
+        pts.push(at(x, y))
+      }
+      const all = [a, ...pts, b]
+      if (all.every((p, i) => i === 0 || !land.leg(all[i - 1], p))) return pts
+    }
+  }
+  return null
+}
+
+// Disegna i bordi: la ricerca e i tempi li contano già, ma in vento uniforme la
+// linea dritta costa uguale e straighten la teneva dritta, come se la barca
+// andasse dritta controvento. I tratti a motore restano dritti
+function showTacks(points, land, { grib, drive, departureMs }) {
+  const out = [points[0]]
+  const end = points[points.length - 1]
+  const rhumb = bearing(points[0].lat, points[0].lon, end.lat, end.lon)
+  let t = departureMs
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1]
+    const b = points[i]
+    const legNm = haversine(a.lat, a.lon, b.lat, b.lon) / 1852
+    const course = bearing(a.lat, a.lon, b.lat, b.lon)
+    const mid = { lat: (a.lat + b.lat) / 2, lon: (a.lon + b.lon) / 2 }
+    const wind = sampleWind(grib, mid.lat, mid.lon, t)
+    const { wave } = sampleSea(grib, mid.lat, mid.lon, t)
+    const twa = Math.abs(((wind.dir - course + 540) % 360) - 180)
+    const goalTwa = Math.abs(((wind.dir - rhumb + 540) % 360) - 180)
+    const move = drive.line(wind.speed, twa, wave, goalTwa)
+    t += (legNm / Math.max(move.kn, 0.5)) * 3600000
+    const angle = move.motor || legNm < TACK_MIN_NM ? null : drive.boardAngle(wind.speed, twa)
+    const boards = angle ? tackLeg(a, b, wind.dir, angle, land) : null
+    if (boards) out.push(...boards)
+    out.push(b)
+  }
+  return out
 }
 
 // Toglie le spezzate che non servono: un punto resta solo se senza costa di più
@@ -412,6 +505,7 @@ export function computeRoute(opts) {
   const softLimits = constraints.soft ?? { maxWindKn: Infinity, maxWaveM: Infinity }
 
   const directDist = haversine(start.lat, start.lon, goal.lat, goal.lon) / 1852
+  const rhumb = bearing(start.lat, start.lon, goal.lat, goal.lon)
   // Passi di mezz'ora sulle traversate, più corti sulle rotte brevi: tra le
   // isole un passo da 3 miglia sbatteva contro la terra in ogni direzione
   const DT_MIN = Math.min(30, Math.max(5, ((directDist / 6) * 60) / 15))
@@ -460,12 +554,13 @@ export function computeRoute(opts) {
       // I limiti della comoda e della sicura si evitano, non chiudono la strada:
       // un fronte che passa fermerebbe tutta la ricerca
       const overSoft = wind.speed > softLimits.maxWindKn || wave > softLimits.maxWaveM
+      const goalTwa = Math.abs(((wind.dir - rhumb + 540) % 360) - 180)
 
       for (let d = 0; d < NUM_DIRECTIONS; d++) {
         const courseDeg = (d * 360) / NUM_DIRECTIONS
 
         const twa = Math.abs(((wind.dir - courseDeg + 540) % 360) - 180)
-        const move = drive.heading(wind.speed || 0, twa, wave)
+        const move = drive.heading(wind.speed || 0, twa, wave, goalTwa)
         const boatSpeedKn = move.kn
         if (boatSpeedKn < 0.5) continue
 
@@ -532,8 +627,16 @@ export function computeRoute(opts) {
   path[0] = { lat: start.lat, lon: start.lon }
   path.push({ lat: goal.lat, lon: goal.lon })
   const ctx = { grib, currentField, drive, departureMs }
-  const { pts, line } = straighten(simplifyRoute(path, Math.max(0.2, directDist * 0.02), land), land, ctx, comfortWeight, softLimits)
+  let { pts, line } = straighten(simplifyRoute(path, Math.max(0.2, directDist * 0.02), land), land, ctx, comfortWeight, softLimits)
   if (!line) return null
+  const tacked = showTacks(pts, land, ctx)
+  if (tacked.length > pts.length) {
+    const tackedLine = sailLine(tacked, ctx, comfortWeight, softLimits)
+    if (tackedLine) {
+      pts = tacked
+      line = tackedLine
+    }
+  }
 
   return {
     waypoints: pts.map((p, i) => ({ lat: p.lat, lon: p.lon, name: `WP${i + 1}` })),
