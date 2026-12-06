@@ -274,8 +274,8 @@ export function distanceCells(blocked, w, h) {
 
 /**
  * Fondale della Carta TIMONE in un punto: la fascia più bassa che lo contiene
- * ({ min, max } in metri, per esempio 8–10), e la quota scritta più vicina entro
- * 60 m se c'è. null a terra, fuori carta o senza carta (niente rete e niente archivio).
+ * ({ min, max } in metri, per esempio 8–10), la quota scritta più vicina entro
+ * 60 m se c'è, e la stima tra le batimetriche ai lati (between). null a terra, fuori carta o senza carta (niente rete e niente archivio).
  */
 const SOUNDING_NEAR_M = 60
 export async function chartDepthAt(lat, lon) {
@@ -294,6 +294,7 @@ export async function chartDepthAt(lat, lon) {
     if (buf == null) return null
     const areas = []
     const soundings = []
+    const contours = []
     if (buf.byteLength) {
       const vt = new VectorTile(new Pbf(new Uint8Array(buf)))
       const depare = vt.layers.depare
@@ -307,8 +308,14 @@ export async function chartDepthAt(lat, lon) {
         const f = soundg.feature(i)
         for (const [px, py] of toMerc(f, z, tx, ty)[0] || []) soundings.push({ x: px, y: py, depth: Number(f.properties.d) })
       }
+      const depcnt = vt.layers.depcnt
+      for (let i = 0; depcnt && i < depcnt.length; i++) {
+        const f = depcnt.feature(i)
+        const d = Number(f.properties.d)
+        if (Number.isFinite(d)) for (const line of toMerc(f, z, tx, ty)) contours.push({ depth: d, line })
+      }
     }
-    part = remember(key, { areas, soundings })
+    part = remember(key, { areas, soundings, contours })
   }
   // Le fasce sono "fondale ≤ d": vale la più bassa che contiene il punto
   let max = null
@@ -323,5 +330,58 @@ export async function chartDepthAt(lat, lon) {
     const dm = Math.hypot(s.x - x, s.y - y) * k
     if (dm <= SOUNDING_NEAR_M && (!sounding || dm < sounding.m)) sounding = { depth: s.depth, m: dm }
   }
-  return { min, max, sounding: sounding?.depth ?? null }
+  return { min, max, sounding: sounding?.depth ?? null, between: betweenContours(part.contours, x, y, k, min, max) }
+}
+
+// Distanza (metri Mercator) del punto dalla spezzata
+function lineDistance(line, x, y) {
+  let best = Infinity
+  for (let i = 1; i < line.length; i++) {
+    const [ax, ay] = line[i - 1]
+    const [bx, by] = line[i]
+    const dx = bx - ax
+    const dy = by - ay
+    const len2 = dx * dx + dy * dy
+    const t = len2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2)) : 0
+    const dist = Math.hypot(ax + t * dx - x, ay + t * dy - y)
+    if (dist < best) best = dist
+  }
+  return best
+}
+
+const CONTOUR_NEAR_M = 1500
+/**
+ * Fondale stimato tra le due batimetriche che stanno ai lati del punto, in
+ * proporzione alle distanze (a metà tra la 12 e la 13: 12,5). Le due ai lati
+ * sono la coppia di profondità vicine con la somma delle distanze più piccola:
+ * due linee dalla stessa parte sommano di più. Sempre dentro la fascia della
+ * carta [min, max]; null se lì vicino le batimetriche non ci sono o non
+ * racchiudono il punto.
+ */
+function betweenContours(contours, x, y, k, min, max) {
+  if (!contours?.length) return null
+  // La batimetrica più vicina di ogni profondità
+  const near = new Map()
+  for (const c of contours) {
+    const m = lineDistance(c.line, x, y) * k
+    if (m <= CONTOUR_NEAR_M && !(near.get(c.depth) <= m)) near.set(c.depth, m)
+  }
+  const levels = [...near.keys()].sort((a, b) => a - b)
+  const clamp = (d) => Math.max(min, Math.min(max, d))
+  // Sopra una linea della fascia: è quella
+  for (const d of levels) if (d >= min && d <= max && near.get(d) < 3) return d
+  let best = null
+  for (let i = 1; i < levels.length; i++) {
+    const a = levels[i - 1]
+    const b = levels[i]
+    if (b < min || a > max) continue // coppia fuori dalla fascia del punto
+    const sum = near.get(a) + near.get(b)
+    if (!best || sum < best.sum) best = { a, b, sum }
+  }
+  if (!best) return null
+  const ma = near.get(best.a)
+  const d = best.a + ((best.b - best.a) * ma) / best.sum
+  // Fuori dalla fascia: le linee trovate non racchiudono il punto, meglio la fascia
+  if (d < min - 0.25 || d > max + 0.25) return null
+  return clamp(d)
 }
