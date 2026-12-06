@@ -8,7 +8,7 @@ import { cardinal, formatDeg } from '../lib/geo.js'
 const C_WIND = '#3DFF7A'
 const C_WAVE = '#4FC3F7' // azzurro chiaro con bordo bianco: si stacca dal quadrante nero
 
-export default function WindCompass({ wind, wave }) {
+export default function WindCompass({ wind, wave, className = 'w-full max-w-[180px] mx-auto block' }) {
   const size = 200
   const c = size / 2
   const rOuter = 92
@@ -55,7 +55,7 @@ export default function WindCompass({ wind, wave }) {
   })
 
   return (
-    <svg viewBox={`0 0 ${size} ${size}`} className="w-full max-w-[180px] mx-auto block">
+    <svg viewBox={`0 0 ${size} ${size}`} className={className}>
       <circle cx={c} cy={c} r={rOuter} fill="#121212" stroke="#2A2A2A" strokeWidth="2" />
       {ticks}
       {labels}

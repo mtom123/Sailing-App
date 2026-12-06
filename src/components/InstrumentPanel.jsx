@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useAppStore } from '../store/useAppStore.js'
-import { Copy, Satellite } from 'lucide-react'
+import { ChevronDown, Copy, Satellite } from 'lucide-react'
 import WindCompass from './WindCompass.jsx'
 import ForecastChart from './ForecastChart.jsx'
 import CurrentChart from './CurrentChart.jsx'
@@ -146,6 +146,47 @@ export function Position({ geo, gpsOk }) {
   )
 }
 
+// Riquadro stretto del pannello meteo: lascia spazio ai grafici
+function SmallCell({ label, value }) {
+  return (
+    <div className="border border-line bg-panel px-1.5 py-0.5">
+      <div className="label leading-tight">{label}</div>
+      <div className="text-sm font-bold leading-tight text-paper tabular-nums">{value}</div>
+    </div>
+  )
+}
+
+// Alba, tramonto e luna in una linguetta che si apre e si chiude (resta come la si lascia)
+const SUNMOON_KEY = 'timone.sunMoonOpen'
+function SunMoonTab({ sun, moon }) {
+  const [open, setOpen] = useState(() => localStorage.getItem(SUNMOON_KEY) === '1')
+  const toggle = () => {
+    setOpen(!open)
+    try {
+      localStorage.setItem(SUNMOON_KEY, open ? '0' : '1')
+    } catch {}
+  }
+  return (
+    <div className="px-1.5 pt-1">
+      <button
+        type="button"
+        onClick={toggle}
+        className="flex w-full items-center justify-between rounded border border-line bg-surface px-2 py-0.5 text-[calc(9px*var(--fs))] font-bold tracking-widest text-fog"
+      >
+        <span>ALBA · TRAMONTO · LUNA</span>
+        <ChevronDown size={12} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && (
+        <div className="grid grid-cols-3 gap-1 pt-1">
+          <SmallCell label="Alba" value={fmtClock(sun?.sunrise)} />
+          <SmallCell label="Tramonto" value={fmtClock(sun?.sunset)} />
+          <SmallCell label="Luna" value={moon ? `${moon.emoji} ${moon.name}` : '--'} />
+        </div>
+      )}
+    </div>
+  )
+}
+
 // L'ora sotto il cursore dei grafici: la riga oraria più vicina
 function hourAt(hourly, ms) {
   let best = null
@@ -180,56 +221,37 @@ export default function InstrumentPanel({ geo, weather, sun, moon, boatData, dep
       ? new Date(hoverMs).toLocaleString('it-IT', { weekday: 'long', hour: '2-digit', minute: '2-digit' })
       : null
 
+  const drop3h = hoverMs != null ? (hoverDrop != null && pressureValue != null ? hoverDrop - pressureValue : null) : baroNow?.drop3h ?? null
+
+  // Fermi in alto: bussola e riquadri. Scorrono solo i grafici
   const boxes = (
     <>
       <div
-        className={`mx-1.5 mb-1 rounded px-2 py-0.5 text-center text-[calc(10px*var(--fs))] font-bold tracking-wider ${
+        className={`mx-1.5 mb-1 truncate rounded px-2 py-0.5 text-center text-[calc(9px*var(--fs))] font-bold tracking-wider ${
           hoverLabel ? 'bg-phos/15 text-phos' : 'text-fog-dim'
         }`}
       >
-        {hoverLabel ? `PREVISIONE DI ${hoverLabel.toUpperCase()}` : 'ADESSO · muovi il dito sui grafici per vedere le altre ore'}
+        {hoverLabel ? `PREVISIONE DI ${hoverLabel.toUpperCase()}` : 'ADESSO · muovi il dito sui grafici'}
       </div>
-      <div className={`grid grid-cols-3 gap-1.5 px-1.5 ${hoverLabel ? 'rounded outline outline-1 outline-phos/50' : ''}`}>
-        <DataCell
-          label="Vento"
-          value={wind && wind.speed != null ? `${wind.speed.toFixed(0)} kn` : '--'}
-        />
-        <DataCell
-          label="Raffica"
-          value={wind && wind.gust != null ? `${wind.gust.toFixed(0)} kn` : '--'}
-        />
-        <DataCell
-          label="Dir"
-          value={wind && wind.dir != null ? `${formatDeg(wind.dir)}° ${cardinal(wind.dir)}` : '--'}
-        />
-        <DataCell
-          label="Onda"
-          value={wave && wave.height != null ? `${wave.height.toFixed(1)} m` : '--'}
-        />
-        <DataCell
-          label="Periodo"
-          value={wave && wave.period != null ? `${wave.period.toFixed(0)} s` : '--'}
-        />
-        <DataCell
-          label="Dir onda"
-          value={wave && wave.dir != null ? cardinal(wave.dir) : '--'}
-        />
-        <div className="border border-line bg-panel px-2 py-1">
-          <div className="label">Barometro</div>
-          <div className="text-sm font-bold text-paper tabular-nums">
-            {pressureValue != null ? `${pressureValue.toFixed(0)}` : '--'}
-            <span className="text-[calc(9px*var(--fs))] text-fog"> hPa </span>
-            <span style={{ color: trend.color }}>{trend.glyph}</span>
-          </div>
+      <div className={`grid grid-cols-3 gap-1 px-1.5 ${hoverLabel ? 'rounded outline outline-1 outline-phos/50' : ''}`}>
+        <SmallCell label="Vento" value={wind && wind.speed != null ? `${wind.speed.toFixed(0)} kn` : '--'} />
+        <SmallCell label="Raffica" value={wind && wind.gust != null ? `${wind.gust.toFixed(0)} kn` : '--'} />
+        <SmallCell label="Dir" value={wind && wind.dir != null ? `${formatDeg(wind.dir)}° ${cardinal(wind.dir)}` : '--'} />
+        <SmallCell label="Onda" value={wave && wave.height != null ? `${wave.height.toFixed(1)} m` : '--'} />
+        <SmallCell label="Periodo" value={wave && wave.period != null ? `${wave.period.toFixed(0)} s` : '--'} />
+        <SmallCell label="Dir onda" value={wave && wave.dir != null ? cardinal(wave.dir) : '--'} />
+        <div className="col-span-3 flex items-baseline gap-2 border border-line bg-panel px-1.5 py-0.5">
+          <span className="label">Barometro</span>
+          <span className="text-sm font-bold text-paper tabular-nums">{pressureValue != null ? `${pressureValue.toFixed(0)}` : '--'}</span>
+          <span className="text-[calc(9px*var(--fs))] text-fog">hPa</span>
+          <span style={{ color: trend.color }}>{trend.glyph}</span>
+          {drop3h != null && (
+            <span className="ml-auto text-[calc(9px*var(--fs))] text-fog tabular-nums">
+              3 ore {drop3h > 0 ? '−' : '+'}
+              {Math.abs(drop3h).toFixed(1).replace('.', ',')}
+            </span>
+          )}
         </div>
-        <DataCell
-          label="Alba / Tram."
-          value={sun ? `${fmtClock(sun.sunrise)} ${fmtClock(sun.sunset)}` : '--'}
-        />
-        <DataCell
-          label="Luna"
-          value={moon ? `${moon.emoji} ${moon.name}` : '--'}
-        />
       </div>
     </>
   )
@@ -246,29 +268,20 @@ export default function InstrumentPanel({ geo, weather, sun, moon, boatData, dep
         </span>
       </div>
 
-      <div className="relative flex min-h-0 flex-1 flex-col">
-      {/* Con il dito sui grafici: bussola e riquadri dell'ora scelta fermi in alto mentre si
-          scorre, sovrapposti (i grafici sotto il dito non si spostano) */}
-      {hoverLabel && (
-        <div className="absolute inset-x-0 top-0 z-20 border-b border-phos/40 bg-abyss pb-2 shadow-lg">
-          <div className="px-3 py-1.5">
-            <WindCompass wind={wind} wave={wave} />
-          </div>
-          {boxes}
-        </div>
-      )}
       {/* SOG, COG e posizione stanno sulla carta quando il pannello è chiuso (FloatingHUD):
           qui il pannello è del meteo */}
       <BoatInstruments data={boatData} depthLive={depthLive} />
 
-      <div className="panel-scroll min-h-0 flex-1">
-        <div className="px-3 py-2">
-          <WindCompass wind={wind} wave={wave} />
+      <div className="flex-none border-b border-line pb-1.5">
+        <div className="px-3 py-1">
+          <WindCompass wind={wind} wave={wave} className="mx-auto block w-full max-w-[calc(124px*var(--fs))]" />
         </div>
-
         {boxes}
+        <SunMoonTab sun={sun} moon={moon} />
+      </div>
 
-        <div className="mt-3 border-t border-line px-1.5 pb-3 pt-2">
+      <div className="panel-scroll min-h-0 flex-1">
+        <div className="px-1.5 pb-3 pt-2">
           <ForecastChart hourly={hourly} hoverMs={hoverMs} onHover={onHover} />
         </div>
         <div className="border-t border-line px-1.5 pb-3 pt-2">
@@ -277,7 +290,6 @@ export default function InstrumentPanel({ geo, weather, sun, moon, boatData, dep
         <div className="border-t border-line px-1.5 pb-4 pt-2">
           <BaroChart baro={baro} hoverMs={hoverMs} onHover={onHover} />
         </div>
-      </div>
       </div>
     </div>
   )
