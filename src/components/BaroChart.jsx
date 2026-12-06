@@ -6,7 +6,9 @@ import ChartNow from './ChartNow.jsx'
 /*
  * Barografo: le ultime 12 ore e le prossime 60, come gli altri grafici. La curva è il modello; se c'è il
  * barometro di bordo (Signal K) le sue letture sono la linea bianca. I tratti
- * dove si scende di 3,5 hPa in 3 ore sono arancio, da 6 hPa rossi.
+ * dove si scende di 3,5 hPa in 3 ore sono arancio, da 6 hPa rossi. Sopra, la
+ * velocità di cambiamento in hPa/h (media delle 3 ore prima: la tendenza
+ * barometrica classica, meno nervosa dell'ora singola), all'ora toccata.
  */
 
 const C_BARO = '#B48CF2'
@@ -77,6 +79,24 @@ export default function BaroChart({ baro, hoverMs = null, onHover = () => {} }) 
   const showMs = hoverMs ?? now
   const series = data.boat.length > 1 && showMs <= now ? data.boat : baro.model
   const shown = pressureAt(series, showMs) ?? pressureAt(baro.model, showMs)
+  // Velocità di cambiamento: + sale, − scende
+  const drop3 = dropOver(series, showMs, 3) ?? dropOver(baro.model, showMs, 3)
+  const rate = drop3 == null ? null : -drop3 / 3
+  const rateTone =
+    rate == null ? 'text-fog' : rate <= -STORM_3H / 3 ? 'text-danger' : rate <= -RAPID_3H / 3 ? 'text-warn' : 'text-paper'
+  const rateWord =
+    rate == null
+      ? ''
+      : Math.abs(rate) < 0.1
+      ? 'stabile'
+      : rate > 0
+      ? 'in salita'
+      : rate <= -STORM_3H / 3
+      ? 'calo molto rapido'
+      : rate <= -RAPID_3H / 3
+      ? 'calo rapido'
+      : 'in calo'
+  const rateText = rate == null ? '--' : `${Math.abs(rate) < 0.05 ? '' : rate > 0 ? '+' : '−'}${fmtP(Math.abs(rate))}`
   const a = baro.assess
   const d3 = a?.now?.drop3h
   const tone = a ? (a.level === 'storm' ? 'text-danger' : a.level === 'rapid' ? 'text-warn' : 'text-fog') : 'text-fog'
@@ -98,6 +118,23 @@ export default function BaroChart({ baro, hoverMs = null, onHover = () => {} }) 
             ? 'ora'
             : new Date(showMs).toLocaleString('it-IT', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}
         </span>
+      </div>
+      <div className="mb-1 flex items-center justify-between gap-2 border border-line bg-panel px-2 py-1">
+        <div className="min-w-0">
+          <div className="label leading-tight">Velocità di cambiamento</div>
+          {rateWord && (
+            <div className={`text-[calc(10px*var(--fs))] leading-tight ${rateTone === 'text-paper' ? 'text-fog' : rateTone}`}>
+              {rateWord} · media 3 ore
+            </div>
+          )}
+        </div>
+        <div className="flex-none whitespace-nowrap tabular-nums">
+          <span className={`text-[calc(18px*var(--fs))] font-bold ${rateTone}`}>
+            {rate != null && Math.abs(rate) >= 0.1 ? (rate > 0 ? '↗ ' : '↘ ') : ''}
+            {rateText}
+          </span>
+          <span className="ml-1 text-[calc(10px*var(--fs))] text-fog">hPa/h</span>
+        </div>
       </div>
       <svg
         viewBox={`0 0 ${W} ${H}`}
