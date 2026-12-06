@@ -4,6 +4,7 @@ import { Copy, Satellite } from 'lucide-react'
 import WindCompass from './WindCompass.jsx'
 import ForecastChart from './ForecastChart.jsx'
 import CurrentChart from './CurrentChart.jsx'
+import BaroChart from './BaroChart.jsx'
 import { cardinal, formatCoord, formatDeg } from '../lib/geo.js'
 import { trueWind } from '../lib/boatData.js'
 
@@ -143,10 +144,13 @@ export function Position({ geo, gpsOk }) {
   )
 }
 
-export default function InstrumentPanel({ geo, weather, sun, moon, boatData, depthLive }) {
+export default function InstrumentPanel({ geo, weather, sun, moon, boatData, depthLive, baro }) {
   const gpsOk = geo.lat != null && !geo.error
   const { wind, wave, hourly, pressure } = weather
-  const trend = pressureTrendGlyph(pressure?.trend3h)
+  // Il barometro è quello del barografo (dove si è, o di bordo); se manca, il meteo della carta
+  const baroNow = baro?.assess?.now
+  const pressureValue = baroNow?.value ?? pressure?.value ?? null
+  const trend = pressureTrendGlyph(baroNow?.drop3h != null ? -baroNow.drop3h : pressure?.trend3h)
 
   return (
     <div className="flex h-full flex-col border-r border-line bg-abyss">
@@ -209,7 +213,7 @@ export default function InstrumentPanel({ geo, weather, sun, moon, boatData, dep
           <div className="border border-line bg-panel px-2 py-1">
             <div className="label">Barometro</div>
             <div className="text-sm font-bold text-paper tabular-nums">
-              {pressure ? `${pressure.value.toFixed(0)}` : '--'}
+              {pressureValue != null ? `${pressureValue.toFixed(0)}` : '--'}
               <span className="text-[calc(9px*var(--fs))] text-fog"> hPa </span>
               <span style={{ color: trend.color }}>{trend.glyph}</span>
             </div>
@@ -227,8 +231,11 @@ export default function InstrumentPanel({ geo, weather, sun, moon, boatData, dep
         <div className="mt-3 border-t border-line px-1.5 pb-3 pt-2">
           <ForecastChart hourly={hourly} />
         </div>
-        <div className="border-t border-line px-1.5 pb-4 pt-2">
+        <div className="border-t border-line px-1.5 pb-3 pt-2">
           <CurrentChart hourly={hourly} />
+        </div>
+        <div className="border-t border-line px-1.5 pb-4 pt-2">
+          <BaroChart baro={baro} />
         </div>
       </div>
     </div>

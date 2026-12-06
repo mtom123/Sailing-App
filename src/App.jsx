@@ -25,6 +25,8 @@ import { advanceCourse, racePlan, timerShown } from './lib/race.js'
 import { estimateDrift } from './lib/mobDrift.js'
 import { windFieldAt } from './lib/gribAt.js'
 import useOpenMeteo from './hooks/useOpenMeteo.js'
+import useBarometer from './hooks/useBarometer.js'
+import { alarming, baroReason, levelTitle } from './lib/barometer.js'
 import useWindField from './hooks/useWindField.js'
 import useAIS from './hooks/useAIS.js'
 import useAutopilot from './hooks/useAutopilot.js'
@@ -237,6 +239,7 @@ export default function App() {
     signalK,
     aishubUser,
     windAlarm,
+    baroAlarm,
     anchorWatch,
     setAnchorWatch,
     anchorRadius,
@@ -303,6 +306,8 @@ export default function App() {
 
   // Data hooks
   const weather = useOpenMeteo(view.center.lat, view.center.lon)
+  // Barografo dove si è (GPS), se no dove guarda la carta
+  const baro = useBarometer(geo.lat ?? view.center.lat, geo.lon ?? view.center.lon, sk.data.pressure ?? null)
   const windField = useWindField(view.bounds, windLayerOn)
   const gribData = useGrib(view.bounds, true)
   const grib = gribData?.grib || null
@@ -513,6 +518,18 @@ export default function App() {
     if (windAlarmActive) warnBeep()
   }, [windAlarmActive])
 
+  // Allarme barometro: calo rapido (vento forte) o molto rapido (fortunale), misurato
+  // o previsto entro 12 ore. Chiuso a mano, torna solo se il livello peggiora
+  const baroLevel = baroAlarm && baro.assess && alarming(baro.assess.level) ? baro.assess.level : null
+  const [baroSeen, setBaroSeen] = useState(null)
+  const baroAlarmActive = baroLevel && !(baroSeen === 'storm' || baroSeen === baroLevel)
+  useEffect(() => {
+    if (!baroLevel) setBaroSeen(null)
+  }, [baroLevel])
+  useEffect(() => {
+    if (baroAlarmActive) warnBeep()
+  }, [baroAlarmActive, baroLevel])
+
   // Anchor watch alarm
   const watchDistance =
     anchorWatch && geo.lat != null
@@ -592,6 +609,8 @@ export default function App() {
     ? `⊕ ANCORA SCARROCCIA · ${watchDistance.toFixed(0)} m`
     : windAlarmActive
     ? `RAFFICA ${Math.round(gustNow)} kn`
+    : baroAlarmActive
+    ? levelTitle(baroLevel)
     : null
 
   return (
@@ -613,7 +632,7 @@ export default function App() {
       {/* LEFT panel (instruments) */}
       {leftPanelOpen && (
         <div className="h-full w-[calc(280px*var(--fs))] min-w-[200px] max-w-[45%] flex-none" style={{ minHeight: 0 }}>
-          <InstrumentPanel geo={geo} weather={weather} sun={sun} moon={moon} boatData={sk.data} depthLive={depthLive} />
+          <InstrumentPanel geo={geo} weather={weather} sun={sun} moon={moon} boatData={sk.data} depthLive={depthLive} baro={baro} />
         </div>
       )}
 
@@ -697,6 +716,27 @@ export default function App() {
             <div className={`glass-strong absolute left-1/2 z-[900] -translate-x-1/2 rounded-lg border border-warn/60 px-3 py-1.5 text-center text-warn ${route.nav && !route.editing ? 'bottom-28' : 'bottom-3'}`}>
               <div className="text-[calc(12px*var(--fs))] font-bold tracking-wide">⚠ RAFFICHE PREVISTE {Math.round(gustNow)} kn</div>
               <div className="text-[calc(10px*var(--fs))] opacity-80">sopra la soglia di {windAlarm.threshold} kn · allarme in Impostazioni</div>
+            </div>
+          )}
+
+          {/* Allarme barometro: sopra quello della raffica, se ci sono tutti e due */}
+          {baroAlarmActive && !mob && (
+            <div
+              className={`glass-strong absolute left-1/2 z-[1050] flex w-max max-w-[92%] -translate-x-1/2 items-center gap-3 rounded-lg border-2 px-3 py-1.5 text-center ${
+                baroLevel === 'storm' ? 'alarm-flash border-danger text-danger' : 'border-warn/70 text-warn'
+              } ${route.nav && !route.editing ? (windAlarmActive ? 'bottom-44' : 'bottom-28') : windAlarmActive ? 'bottom-20' : 'bottom-3'}`}
+            >
+              <div>
+                <div className="text-[calc(12px*var(--fs))] font-bold tracking-wide">⚠ {levelTitle(baroLevel)}</div>
+                <div className="text-[calc(10px*var(--fs))] text-paper opacity-90">{baroReason(baro.assess)}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBaroSeen(baroLevel)}
+                className="touch rounded-md border border-line bg-surface px-3 py-1.5 text-[calc(10px*var(--fs))] tracking-widest text-fog"
+              >
+                OK
+              </button>
             </div>
           )}
 

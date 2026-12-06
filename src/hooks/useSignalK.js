@@ -44,6 +44,7 @@ const SELF_PATHS = {
   'environment.wind.speedTrue': ['tws', (v) => v * MS_TO_KN],
   'environment.wind.directionTrue': ['twd', deg],
   'environment.water.temperature': ['waterTemp', (v) => v - 273.15],
+  'environment.outside.pressure': ['pressure', (v) => v / 100], // Pa → hPa
   'navigation.log': ['logNm', (v) => v / 1852],
 }
 

@@ -273,6 +273,9 @@ export const useAppStore = create(
 
       // === Alarms ===
       windAlarm: { on: false, threshold: 30 },
+      // Allarme barometro: calo rapido della pressione (acceso di serie)
+      baroAlarm: true,
+      setBaroAlarm: (baroAlarm) => set({ baroAlarm }),
       setWindAlarm: (windAlarm) =>
         set((s) => ({ windAlarm: { ...s.windAlarm, ...windAlarm } })),
       anchorWatch: null, // { lat, lon, radius }: salvato, così l'allarme riparte se l'app si riapre
@@ -331,6 +334,7 @@ export const useAppStore = create(
         signalK: s.signalK,
         aishubUser: s.aishubUser,
         windAlarm: s.windAlarm,
+        baroAlarm: s.baroAlarm,
         dayTheme: s.dayTheme,
         textScale: s.textScale,
         anchorRadius: s.anchorRadius,

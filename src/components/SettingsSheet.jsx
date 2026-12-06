@@ -293,6 +293,30 @@ const TEXT_SIZES = [
   ['Massimo', 1.6],
 ]
 
+// Allarme barometro: acceso di serie, si spegne qui
+function BaroAlarmSection() {
+  const on = useAppStore((s) => s.baroAlarm)
+  const setOn = useAppStore((s) => s.setBaroAlarm)
+  return (
+    <Section title="Allarme barometro" icon={Activity}>
+      <div className="flex items-center gap-3">
+        <button
+          type="button"
+          onClick={() => setOn(!on)}
+          className={`h-7 w-12 flex-none rounded-full border transition-colors ${on ? 'border-phos bg-phos/25' : 'border-line bg-surface'}`}
+        >
+          <span className={`block h-5 w-5 rounded-full transition-transform ${on ? 'translate-x-6 bg-phos' : 'translate-x-0.5 bg-fog'}`} />
+        </button>
+        <span className="flex-1 text-xs text-paper">Avvisa se la pressione scende di colpo</span>
+      </div>
+      <div className="pt-1.5 text-[calc(10px*var(--fs))] leading-snug text-fog">
+        Da −3,5 hPa in 3 ore (o −10 in 12): vento forte in arrivo. Da −6 hPa in 3 ore: rischio fortunale. Vale il calo già
+        avvenuto e quello previsto nelle prossime 12 ore; con il barometro di bordo (Signal K) conta la sua lettura.
+      </div>
+    </Section>
+  )
+}
+
 export default function SettingsSheet({
   open,
   onClose,
@@ -1002,6 +1026,8 @@ export default function SettingsSheet({
               Triplo segnale acustico e banner quando le raffiche superano la soglia.
             </div>
           </Section>
+
+          <BaroAlarmSection />
 
           <WetSection />
 
