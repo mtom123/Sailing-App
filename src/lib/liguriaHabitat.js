@@ -236,7 +236,7 @@ export const LiguriaPosidoniaOverview = L.GridLayer.extend({
       `${LIGURIA_HABITAT_WMS_URL}?service=WMS&version=1.1.1&request=GetMap&layers=${LIGURIA_HABITAT_LAYER}&styles=` +
       `&format=image/png&transparent=true&srs=EPSG:3857&bbox=${sw.x},${sw.y},${ne.x},${ne.y}` +
       `&width=${OVERVIEW_TILE}&height=${OVERVIEW_TILE}&CQL_FILTER=${encodeURIComponent(LIGURIA_POSIDONIA_CQL)}`
-    tintedBitmap(url, POSIDONIA_RGB, 0.55)
+    tintedBitmap(url, POSIDONIA_RGB, 0.6)
       .then((bitmap) => {
         if (bitmap && this._map) tile.getContext('2d').drawImage(bitmap, 0, 0)
         bitmap?.close()

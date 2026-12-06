@@ -22,14 +22,15 @@ export const LIGURIA_HABITAT_LAYER = 'M2121:L7247'
 // sotto zoom 14
 export const LIGURIA_HABITAT_WMS_URL = 'https://geoservizi.regione.liguria.it/geoserver/M2121/wms'
 export const LIGURIA_POSIDONIA_CQL = "CLASSE IN ('pos','pos-roc','mos','pos e cau','cym-pos')"
-export const POSIDONIA_RGB = [46, 158, 79] // #2e9e4f, come POSIDONIA
+export const POSIDONIA_RGB = [24, 214, 88] // #18d658, come POSIDONIA
 // Area dell'Atlante: fuori non si chiede niente
 export const LIGURIA_BOUNDS = [
   [43.75, 7.45],
   [44.45, 10.1],
 ]
 
-const POSIDONIA = ['#2e9e4f', 0.35, '#1f7a3a']
+// Verde acceso e più pieno: sui fondali della carta il verde scuro al 35% non si vedeva
+const POSIDONIA = ['#18d658', 0.5, '#0fa544']
 
 const polygon = ([fill, opacity, stroke]) =>
   '<PolygonSymbolizer>' +
