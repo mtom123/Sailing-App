@@ -1475,6 +1475,13 @@ export default function MapView({
     markersRef.current.trackLine.setLatLngs(trackSegments.map((seg) => seg.map((p) => [p[0], p[1]])))
   }, [trackSegments, mapReady])
 
+  // Strumenti che prendono i tocchi sulla carta (rotta, righello, zona da
+  // scaricare, regata, marker): intanto parchi, ordinanze, baretti, club, zone
+  // e tracce non aprono il loro riquadro, se no il punto non si mette
+  const [rulerOn, setRulerOn] = useState(false)
+  const [areaOn, setAreaOn] = useState(false) // poligono per la zona offline
+  const tapTool = !!(route.editing || rulerOn || areaOn || racePicking || markPicking)
+
   // === Tracce salvate: arancio, inizio verde e fine rossa, nome al tocco ===
   useEffect(() => {
     if (!mapReady) return
@@ -1485,7 +1492,7 @@ export default function MapView({
       const segs = t.segments.map((seg) => seg.map((p) => [p[0], p[1]])).filter((seg) => seg.length)
       if (!segs.length) continue
       const date = new Date(t.start).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' })
-      L.polyline(segs, { color: '#FF8C1A', weight: 3, opacity: 0.9, interactive: !route.editing })
+      L.polyline(segs, { color: '#FF8C1A', weight: 3, opacity: 0.9, interactive: !tapTool })
         .bindPopup(
           popupHTML(t.name, [
             { label: 'Data', value: date, color: 'var(--color-fog)' },
@@ -1500,7 +1507,7 @@ export default function MapView({
       L.circleMarker(first, { radius: 5, color: '#fff', weight: 2, fillColor: '#2ECC71', fillOpacity: 1, interactive: false }).addTo(group)
       L.circleMarker(last, { radius: 5, color: '#fff', weight: 2, fillColor: '#FF3B30', fillOpacity: 1, interactive: false }).addTo(group)
     }
-  }, [shownTracks, mapReady, route.editing])
+  }, [shownTracks, mapReady, tapTool])
 
   // === Aree protette e zone militari (contorni OpenStreetMap) ===
   useEffect(() => {
@@ -1544,10 +1551,10 @@ export default function MapView({
       })
     }
     const layer = tileLayerRefs.current.protectedAreas
-    layer.setInteractive(!route.editing)
+    layer.setInteractive(!tapTool)
     if (layers.parks && !map.hasLayer(layer)) map.addLayer(layer)
     if (!layers.parks && map.hasLayer(layer)) map.removeLayer(layer)
-  }, [layers.parks, mapReady, route.editing])
+  }, [layers.parks, mapReady, tapTool])
 
   // === Ordinanze recenti delle Capitanerie (interdizioni, esercitazioni) ===
   useEffect(() => {
@@ -1555,10 +1562,10 @@ export default function MapView({
     const map = mapRef.current
     if (!tileLayerRefs.current.ordinances) tileLayerRefs.current.ordinances = new OrdinancesLayer({ interactive: true })
     const layer = tileLayerRefs.current.ordinances
-    layer.setInteractive(!route.editing)
+    layer.setInteractive(!tapTool)
     if (layers.ordinances && !map.hasLayer(layer)) map.addLayer(layer)
     if (!layers.ordinances && map.hasLayer(layer)) map.removeLayer(layer)
-  }, [layers.ordinances, mapReady, route.editing])
+  }, [layers.ordinances, mapReady, tapTool])
 
   // === Baretti sulla spiaggia (da zoom 14), con le mie note ===
   useEffect(() => {
@@ -1572,10 +1579,10 @@ export default function MapView({
       })
     }
     const layer = tileLayerRefs.current.beachBars
-    layer.setInteractive(!route.editing)
+    layer.setInteractive(!tapTool)
     if (layers.beachBars && !map.hasLayer(layer)) map.addLayer(layer)
     if (!layers.beachBars && map.hasLayer(layer)) map.removeLayer(layer)
-  }, [layers.beachBars, mapReady, route.editing])
+  }, [layers.beachBars, mapReady, tapTool])
 
   // === Club gemellati e con reciprocità dello YCI, col loro guidone ===
   useEffect(() => {
@@ -1583,10 +1590,10 @@ export default function MapView({
     const map = mapRef.current
     if (!tileLayerRefs.current.yciClubs) tileLayerRefs.current.yciClubs = new YciClubsLayer({ interactive: true })
     const layer = tileLayerRefs.current.yciClubs
-    layer.setInteractive(!route.editing)
+    layer.setInteractive(!tapTool)
     if (layers.yciClubs && !map.hasLayer(layer)) map.addLayer(layer)
     if (!layers.yciClubs && map.hasLayer(layer)) map.removeLayer(layer)
-  }, [layers.yciClubs, mapReady, route.editing])
+  }, [layers.yciClubs, mapReady, tapTool])
 
   // === Zone vietate inserite a mano dalla lente (avvisi ai naviganti) ===
   const userZones = useAppStore((s) => s.userZones)
@@ -1606,10 +1613,10 @@ export default function MapView({
         dashArray: '8 5',
         fillColor: '#FF5252',
         fillOpacity: 0.16,
-        interactive: !route.editing,
+        interactive: !tapTool,
       }).addTo(group)
       poly.bindTooltip(`⚠ ${z.name || 'Zona da avviso'}`, { permanent: true, direction: 'center', className: 'user-zone-label', interactive: false })
-      if (route.editing) continue
+      if (tapTool) continue
       poly.bindPopup(() => {
         const el = document.createElement('div')
         el.style.cssText = 'min-width:190px;max-width:260px'
@@ -1650,10 +1657,8 @@ export default function MapView({
       })
     }
     return () => group.remove()
-  }, [userZones, route.editing, mapReady, removeUserZone, updateUserZone])
+  }, [userZones, tapTool, mapReady, removeUserZone, updateUserZone])
 
-  const [rulerOn, setRulerOn] = useState(false)
-  const [areaOn, setAreaOn] = useState(false) // poligono per la zona offline
   toolsRef.current = { rulerOn, areaOn } // per il tap sulla carta (gestore creato una volta)
   const toggleRuler = () => {
     if (!rulerOn) {
