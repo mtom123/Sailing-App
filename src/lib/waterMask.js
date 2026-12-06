@@ -27,6 +27,21 @@ function tileTemplate() {
   return templatePromise
 }
 
+const NAVIGABLE = ['ocean', 'lake', 'dock'] // mare, lagune e laghi, darsene: non i fiumi
+
+/**
+ * Il tassello z/x/y (z ≤ 14) è solo terra? Per non scaricare offline la carta
+ * dove non c'è acqua navigabile. Nel dubbio (tassello non letto) no.
+ */
+export async function landOnlyTile(z, x, y) {
+  try {
+    const tile = await loadTile(z, x, y)
+    return !NAVIGABLE.some((c) => tile.classes.has(c))
+  } catch {
+    return false
+  }
+}
+
 // Anche per scaricare la costa lungo una rotta (offlinePack.js)
 export function loadTile(z, x, y) {
   const key = `${z}/${x}/${y}`
@@ -45,13 +60,14 @@ export function loadTile(z, x, y) {
           return polys.flat().map((ring) => ring.map(([lon, lat]) => [lat, lon]))
         }
         // Acqua; spiagge e porti (solo nei tasselli z14) per la fascia costiera
-        const tile = { water: [], beaches: [], harbors: [], bars: [] }
+        const tile = { water: [], beaches: [], harbors: [], bars: [], classes: new Set() }
         const each = (name, fn) => {
           const l = layers[name]
           if (l) for (let i = 0; i < l.length; i++) fn(l.feature(i))
         }
         each('water', (f) => {
           const ocean = f.properties.class === 'ocean'
+          tile.classes.add(f.properties.class)
           for (const ring of rings(f)) tile.water.push({ ocean, ring })
         })
         each('landcover', (f) => {

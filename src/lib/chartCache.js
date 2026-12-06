@@ -15,6 +15,7 @@
  */
 import { PMTiles } from 'pmtiles'
 import { setStoreMeta, storeAdopt, storeGet, storeMeta, storePut, storeTrim } from './tileStore.js'
+import { landOnlyTile } from './waterMask.js'
 
 export const CHART_PMTILES = 'https://carta.martinomotti.com/carta.pmtiles'
 export const BASE_STYLE = 'https://tiles.openwaters.io/seamap/style.json'
@@ -238,6 +239,7 @@ export async function seamapTile(z, x, y) {
 // Sorgenti vettoriali della base che la carta disegna (gli strati nascosti di
 // Open Waters, come i suoi fondali, non servono); il rilievo della terra no
 const OFFLINE_SOURCES = ['versatiles-shortbread', 'seamap']
+const LAND_SKIP_Z = 12 // da qui in su i tasselli tutti terra non si scaricano
 const FONTS = ['Noto Sans Regular', 'Noto Sans Medium', 'Noto Sans Italic', 'Noto Sans Medium Italic', 'Noto Sans SemiBold']
 
 /**
@@ -256,11 +258,11 @@ export async function chartDownloadJobs(tiles, zMax, pack, signal) {
   templates.push({ url: `${SCHEME}${CARTA}/{z}/{x}/{y}`, min: info.minzoom ?? 5, max: info.maxzoom ?? 14 })
   // MapLibre allo zoom Z di Leaflet usa tasselli da 512 px dello zoom Z − 1,
   // cioè proprio la griglia dei tasselli da 512 px di Leaflet allo zoom Z
-  const keys = new Set()
+  const keys = new Map() // chiave -> tassello { z, x, y }
   for (const { url, min = 0, max } of templates) {
     for (let z = 7; z <= Math.min(max, zMax - 1); z++) {
       if (z < min) continue
-      for (const t of tiles(z + 1, 512)) keys.add(url.replace('{z}', z).replace('{x}', t.x).replace('{y}', t.y).slice(SCHEME.length))
+      for (const t of tiles(z + 1, 512)) keys.set(url.replace('{z}', z).replace('{x}', t.x).replace('{y}', t.y).slice(SCHEME.length), { z, x: t.x, y: t.y })
     }
   }
   // stile, TileJSON, simboli e caratteri: pochi file, sempre
@@ -272,7 +274,12 @@ export async function chartDownloadJobs(tiles, zMax, pack, signal) {
   }
   if (style.glyphs) for (const f of FONTS) docs.push(style.glyphs.slice(SCHEME.length).replace('{fontstack}', encodeURIComponent(f)).replace('{range}', '0-255'))
 
-  const job = (key, area) => async () => {
+  // Dai livelli di dettaglio i tasselli tutti terra si saltano: lì la base ha
+  // solo strade, case e nomi (il 60% dei dati in un rettangolo sulla costa) e
+  // offline, lontano dalla riva, basta la carta di riserva. Lo dice la maschera
+  // dell'acqua OSM, che lo scaricamento prende comunque.
+  const job = (key, area, tile) => async () => {
+    if (tile && tile.z >= LAND_SKIP_Z && tile.z <= 14 && (await landOnlyTile(tile.z, tile.x, tile.y))) return 0
     if (await storeAdopt(key, pack)) return 0
     const buf = await fetchNet(key, signal)
     if (buf == null) return 0
@@ -280,7 +287,7 @@ export async function chartDownloadJobs(tiles, zMax, pack, signal) {
     await storePut(key, new Blob([buf]), carta ? `carta;${info.version}` : 'application/octet-stream', area, pack)
     return buf.byteLength
   }
-  return [...docs.map((k) => job(k, 'offline')), ...[...keys].map((k) => job(k, 'offline'))]
+  return [...docs.map((k) => job(k, 'offline')), ...[...keys].map(([k, t]) => job(k, 'offline', t))]
 }
 
 /** Quanti tasselli della carta TIMONE scaricherebbe una zona (per la stima) */
