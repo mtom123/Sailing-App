@@ -291,6 +291,7 @@ export default function MapView({
   parks,
   trackSegments = [],
   trackRec = null, // { paused, distanceNm } mentre si registra
+  onTrackStart = null, // fa partire la traccia (null: senza GPS o già partita)
   offlineDl = null, // % della carta offline in scaricamento
   depthLive = null, // { depth, shallow } dall'ecoscandaglio (Signal K)
   shownTracks = [],
@@ -1951,6 +1952,31 @@ export default function MapView({
             >
               <span dangerouslySetInnerHTML={{ __html: DOLPHIN_BUTTON }} />
               <span className="text-[calc(9px*var(--fs))] font-bold">CETACEI</span>
+            </button>
+            {/* Traccia: ferma, un tocco la fa partire; partita, il tocco apre il
+                Log (pausa e stop stanno lì, così non si ferma per sbaglio) */}
+            <button
+              type="button"
+              title={trackRec ? 'Traccia: pausa e stop nel Log' : onTrackStart ? 'Fai partire la traccia' : 'Traccia: serve il GPS'}
+              onClick={() => (!trackRec && onTrackStart ? onTrackStart() : setActiveDrawer('log'))}
+              className={`mt-1.5 flex h-12 w-[calc(48px*var(--fs))] flex-col items-center justify-center gap-0.5 rounded-l-lg shadow-lg transition-colors ${
+                trackRec ? (trackRec.paused ? 'bg-warn text-black' : 'bg-white text-danger') : 'bg-danger text-white'
+              } ${!trackRec && !onTrackStart ? 'opacity-60' : ''}`}
+            >
+              {trackRec ? (
+                <>
+                  <span className="flex items-center gap-1 text-[calc(9px*var(--fs))] font-bold">
+                    <span className={`inline-block h-2 w-2 rounded-full ${trackRec.paused ? 'bg-black' : 'bg-danger'}`} />
+                    {trackRec.paused ? 'PAUSA' : 'REC'}
+                  </span>
+                  <span className="text-[calc(9px*var(--fs))] font-bold tabular-nums">{trackRec.distanceNm.toFixed(1)} nm</span>
+                </>
+              ) : (
+                <>
+                  <span className="inline-block h-3.5 w-3.5 rounded-full border-2 border-white bg-white/90" />
+                  <span className="text-[calc(9px*var(--fs))] font-bold">TRACCIA</span>
+                </>
+              )}
             </button>
           </>
         )}

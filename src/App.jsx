@@ -658,6 +658,7 @@ export default function App() {
             parks={parks}
             trackSegments={track.current?.segments || []}
             trackRec={track.current && track.stats ? { paused: track.status !== 'recording', distanceNm: track.stats.distanceNm } : null}
+            onTrackStart={gpsOk && track.status === 'idle' ? track.start : null}
             offlineDl={offline.status === 'running' && offline.progress?.total ? Math.round((100 * offline.progress.done) / offline.progress.total) : null}
             shownTracks={track.shown}
             mob={mob}
