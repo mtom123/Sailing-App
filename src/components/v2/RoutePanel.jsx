@@ -504,6 +504,80 @@ function RoutingSetup({ gribStatus }) {
   )
 }
 
+// Ore alla partenza: scorciatoie o un numero a piacere. Con il vento o le correnti
+// accesi anche il cursore del tempo va all'ora di partenza, così le frecce sulla
+// carta sono quelle che la rotta incontrerà
+const DEPART_MAX_H = 48 // le previsioni coprono 3 giorni da mezzanotte: 48 ore ci sono sempre
+function DepartureChooser({ value, onChange }) {
+  const [text, setText] = useState('')
+  const choose = (h) => {
+    onChange(h)
+    const st = useAppStore.getState()
+    if (st.layers.wind || st.layers.current) st.setTimeOffset(h)
+  }
+  const typed = (raw) => {
+    setText(raw)
+    const h = Number(raw.replace(',', '.'))
+    if (raw.trim() !== '' && Number.isFinite(h) && h >= 0 && h <= DEPART_MAX_H) choose(h)
+  }
+  const presets = [
+    [0, 'ORA'],
+    [3, '+3H'],
+    [6, '+6H'],
+    [12, '+12H'],
+  ]
+  const when = new Date(Date.now() + value * 3600000)
+  const today = new Date().toDateString() === when.toDateString()
+  const tomorrow = new Date(Date.now() + 86400000).toDateString() === when.toDateString()
+  const day = today ? 'oggi' : tomorrow ? 'domani' : when.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric' })
+  const hhmm = when.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })
+  return (
+    <div className="space-y-1.5">
+      <div className="flex gap-1">
+        {presets.map(([h, label]) => (
+          <button
+            key={h}
+            type="button"
+            onClick={() => {
+              setText('')
+              choose(h)
+            }}
+            className={`flex-1 rounded-md border py-2 text-[calc(10px*var(--fs))] font-semibold tracking-widest transition-all ${
+              value === h ? 'border-phos bg-phos/10 text-phos' : 'border-line bg-surface text-fog hover:text-paper'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <div className="flex items-center gap-2">
+        <span className="whitespace-nowrap text-[calc(10px*var(--fs))] text-fog">Tra</span>
+        <input
+          type="text"
+          inputMode="decimal"
+          value={text}
+          placeholder={presets.some(([h]) => h === value) ? 'ore' : String(value).replace('.', ',')}
+          onChange={(e) => typed(e.target.value)}
+          className={`w-16 rounded-md border bg-surface px-2 py-1.5 text-center font-mono text-xs text-paper ${
+            text && !presets.some(([h]) => h === value) ? 'border-phos' : 'border-line'
+          }`}
+        />
+        <span className="whitespace-nowrap text-[calc(10px*var(--fs))] text-fog">ore</span>
+        <span className="min-w-0 flex-1 truncate text-right text-[calc(10px*var(--fs))] text-paper">
+          {value === 0 ? 'si parte ora' : `parti ${day} alle ${hhmm}`}
+        </span>
+      </div>
+      {Number(text.replace(',', '.')) > DEPART_MAX_H ? (
+        <div className="text-[calc(9px*var(--fs))] leading-snug text-warn">Al massimo {DEPART_MAX_H} ore: oltre le previsioni non bastano.</div>
+      ) : (
+        value > 0 && (
+          <div className="text-[calc(9px*var(--fs))] leading-snug text-fog-dim">Rotta meteo e orari calcolati con il vento di quell'ora.</div>
+        )
+      )}
+    </div>
+  )
+}
+
 export default function RoutePanel({ route, routeWx, routeOptions, computing, gpsOk, bridgeConfigured, autopilot, duration, offline, boatPosition, gribStatus }) {
   const [nameInput, setNameInput] = useState('')
   const {
@@ -909,27 +983,7 @@ export default function RoutePanel({ route, routeWx, routeOptions, computing, gp
         {/* Departure & speed */}
         <div className="border-b border-line p-2.5">
           <div className="label pb-1.5">Partenza</div>
-          <div className="flex gap-1">
-            {[
-              [0, 'ORA'],
-              [3, '+3H'],
-              [6, '+6H'],
-              [12, '+12H'],
-            ].map(([h, label]) => (
-              <button
-                key={h}
-                type="button"
-                onClick={() => setDepartureOffsetH(h)}
-                className={`flex-1 rounded-md border py-2 text-[calc(10px*var(--fs))] font-semibold tracking-widest transition-all ${
-                  departureOffsetH === h
-                    ? 'border-phos bg-phos/10 text-phos'
-                    : 'border-line bg-surface text-fog hover:text-paper'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <DepartureChooser value={departureOffsetH} onChange={setDepartureOffsetH} />
           <div className="flex items-center justify-between pt-2">
             <span className="label">Velocità piano</span>
             <span className="font-mono text-xs font-bold text-paper">{planSpeed} kn</span>
