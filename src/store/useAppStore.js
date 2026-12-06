@@ -76,7 +76,10 @@ export const useAppStore = create(
 
       // === UI panels ===
       leftPanelOpen: true,
-      setLeftPanelOpen: (leftPanelOpen) => set({ leftPanelOpen }),
+      // Le due schermate a sinistra si escludono: aprendone una si chiude l'altra
+      setLeftPanelOpen: (leftPanelOpen) => set(leftPanelOpen ? { leftPanelOpen, astroOpen: false } : { leftPanelOpen }),
+      astroOpen: false,
+      setAstroOpen: (astroOpen) => set(astroOpen ? { astroOpen, leftPanelOpen: false } : { astroOpen }),
       activeDrawer: null, // null | 'route' | 'anchors' | 'log' | 'weather' | 'boat'
       setActiveDrawer: (activeDrawer) => set({ activeDrawer }),
       settingsOpen: false,

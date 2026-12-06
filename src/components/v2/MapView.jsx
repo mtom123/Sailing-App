@@ -333,6 +333,8 @@ export default function MapView({
     baseStyle,
     leftPanelOpen,
     setLeftPanelOpen,
+    astroOpen,
+    setAstroOpen,
     activeDrawer,
     setActiveDrawer,
     setSettingsOpen,
@@ -1922,27 +1924,26 @@ export default function MapView({
         )}
       </div>
 
-      {/* Left panel toggle */}
-      <button
-        type="button"
-        title={leftPanelOpen ? 'Chiudi il meteo' : 'Apri il meteo'}
-        onClick={() => setLeftPanelOpen(!leftPanelOpen)}
-        className={`glass absolute left-0 top-1/2 z-[950] flex w-7 -translate-y-1/2 flex-col items-center justify-center gap-1 rounded-r-lg ${
-          leftPanelOpen ? 'h-16' : 'h-28 text-phos'
-        }`}
-      >
-        {leftPanelOpen ? (
-          <ChevronLeft size={16} />
-        ) : (
-          <>
-            <ChevronRight size={16} />
-            {/* Chiuso, la linguetta dice cosa apre */}
+      {/* Linguette a sinistra: meteo e, sotto, sole e luna. Aperta, la linguetta chiude */}
+      <div className="absolute left-0 top-1/2 z-[950] flex -translate-y-1/2 flex-col gap-2">
+        {[
+          { key: 'meteo', label: 'METEO', open: leftPanelOpen, toggle: () => setLeftPanelOpen(!leftPanelOpen), title: 'il meteo' },
+          { key: 'astro', label: 'SOLE · LUNA', open: astroOpen, toggle: () => setAstroOpen(!astroOpen), title: 'sole e luna' },
+        ].map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            title={`${t.open ? 'Chiudi' : 'Apri'} ${t.title}`}
+            onClick={t.toggle}
+            className={`glass flex w-7 flex-col items-center justify-center gap-1 rounded-r-lg py-2 ${t.open ? 'text-paper' : 'text-phos'}`}
+          >
+            {t.open ? <ChevronLeft size={16} /> : <ChevronRight size={16} />}
             <span className="text-[calc(10px*var(--fs))] font-bold tracking-[0.2em]" style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)' }}>
-              METEO
+              {t.label}
             </span>
-          </>
-        )}
-      </button>
+          </button>
+        ))}
+      </div>
 
       {/* Layer popover */}
       {activeDrawer === 'layers' && (

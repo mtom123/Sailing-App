@@ -1,5 +1,5 @@
 /*
- * Effemeridi essenziali per chi vive a bordo: alba, tramonto e fase lunare.
+ * Effemeridi essenziali per chi vive a bordo: alba, tramonto, crepuscoli e fase lunare.
  * Algoritmo solare NOAA semplificato (precisione ±2 minuti).
  */
 
@@ -10,8 +10,9 @@ function dayOfYear(date) {
   return Math.floor((date.getTime() - start) / 86400000)
 }
 
-function sunEventUTC(date, lat, lon, isRise) {
-  const zenith = 90.833 // rifrazione + semidiametro solare
+// zenith: 90.833 alba e tramonto (rifrazione + semidiametro), 96 crepuscolo civile,
+// 102 nautico (orizzonte del mare ancora visibile per il sestante)
+function sunEventUTC(date, lat, lon, isRise, zenith = 90.833) {
   const N = dayOfYear(date)
   const lngHour = lon / 15
   const t = N + ((isRise ? 6 : 18) - lngHour) / 24
@@ -55,6 +56,22 @@ export function sunTimes(date, lat, lon) {
   }
 }
 
+/** Alba, tramonto e i crepuscoli civile e nautico, del mattino e della sera. */
+export function sunDay(date, lat, lon) {
+  const ev = (rise, z) => sunEventUTC(date, lat, lon, rise, z)
+  const sunrise = ev(true)
+  const sunset = ev(false)
+  return {
+    sunrise,
+    sunset,
+    civilDawn: ev(true, 96),
+    civilDusk: ev(false, 96),
+    nauticalDawn: ev(true, 102),
+    nauticalDusk: ev(false, 102),
+    dayMs: sunrise && sunset ? sunset - sunrise : null,
+  }
+}
+
 const SYNODIC = 29.530588853
 const KNOWN_NEW_MOON = Date.UTC(2000, 0, 6, 18, 14) // 6 gen 2000
 
@@ -73,5 +90,10 @@ export function moonPhase(date = new Date()) {
     ['Calante', '\u{1F318}'],
   ]
   const idx = Math.round(phase * 8) % 8
-  return { phase, name: names[idx][0], emoji: names[idx][1] }
+  // Parte illuminata (0..1) e giorni alla prossima piena e alla prossima nuova
+  const illum = (1 - Math.cos(2 * Math.PI * phase)) / 2
+  const age = phase * SYNODIC
+  const toFull = ((0.5 - phase + 1) % 1) * SYNODIC
+  const toNew = (1 - phase) * SYNODIC
+  return { phase, name: names[idx][0], emoji: names[idx][1], illum, age, toFull, toNew }
 }

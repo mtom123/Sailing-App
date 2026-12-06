@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useAppStore } from '../store/useAppStore.js'
-import { ChevronDown, Copy, Satellite } from 'lucide-react'
+import { Copy, Satellite } from 'lucide-react'
 import WindCompass from './WindCompass.jsx'
 import ForecastChart from './ForecastChart.jsx'
 import CurrentChart from './CurrentChart.jsx'
@@ -88,9 +88,6 @@ function pressureTrendGlyph(trend) {
   return { glyph: '→', color: '#9BA0A6' }
 }
 
-const fmtClock = (d) =>
-  d ? d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }) : '--'
-
 // Posizione grande e leggibile, con COPIA per comunicarla in fretta (VHF,
 // telefono, messaggio): gradi e primi, come si legge in radio, preceduti dal
 // nome della barca (Impostazioni → Configurazione barca)
@@ -156,37 +153,6 @@ function SmallCell({ label, value }) {
   )
 }
 
-// Alba, tramonto e luna in una linguetta che si apre e si chiude (resta come la si lascia)
-const SUNMOON_KEY = 'timone.sunMoonOpen'
-function SunMoonTab({ sun, moon }) {
-  const [open, setOpen] = useState(() => localStorage.getItem(SUNMOON_KEY) === '1')
-  const toggle = () => {
-    setOpen(!open)
-    try {
-      localStorage.setItem(SUNMOON_KEY, open ? '0' : '1')
-    } catch {}
-  }
-  return (
-    <div className="px-1.5 pt-1">
-      <button
-        type="button"
-        onClick={toggle}
-        className="flex w-full items-center justify-between rounded border border-line bg-surface px-2 py-0.5 text-[calc(9px*var(--fs))] font-bold tracking-widest text-fog"
-      >
-        <span>ALBA · TRAMONTO · LUNA</span>
-        <ChevronDown size={12} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
-      </button>
-      {open && (
-        <div className="grid grid-cols-3 gap-1 pt-1">
-          <SmallCell label="Alba" value={fmtClock(sun?.sunrise)} />
-          <SmallCell label="Tramonto" value={fmtClock(sun?.sunset)} />
-          <SmallCell label="Luna" value={moon ? `${moon.emoji} ${moon.name}` : '--'} />
-        </div>
-      )}
-    </div>
-  )
-}
-
 // L'ora sotto il cursore dei grafici: la riga oraria più vicina
 function hourAt(hourly, ms) {
   let best = null
@@ -197,7 +163,7 @@ function hourAt(hourly, ms) {
   return best && best.d <= 90 * 60000 ? best.h : null
 }
 
-export default function InstrumentPanel({ geo, weather, sun, moon, boatData, depthLive, baro }) {
+export default function InstrumentPanel({ geo, weather, boatData, depthLive, baro }) {
   const gpsOk = geo.lat != null && !geo.error
   // Cursore dei grafici, uno per tutti: muovendolo i riquadri in alto mostrano quell'ora
   const [hoverMs, setHoverMs] = useState(null)
@@ -277,7 +243,6 @@ export default function InstrumentPanel({ geo, weather, sun, moon, boatData, dep
           <WindCompass wind={wind} wave={wave} className="mx-auto block w-full max-w-[calc(124px*var(--fs))]" />
         </div>
         {boxes}
-        <SunMoonTab sun={sun} moon={moon} />
       </div>
 
       <div className="panel-scroll min-h-0 flex-1">

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import MapView from './components/v2/MapView.jsx'
 import RoutePanel from './components/v2/RoutePanel.jsx'
 import WeatherTimeline from './components/v2/WeatherTimeline.jsx'
+import AstroPanel from './components/AstroPanel.jsx'
 import ConnectivityIndicator from './components/v2/ConnectivityIndicator.jsx'
 import InstrumentPanel from './components/InstrumentPanel.jsx'
 import WetMode from './components/WetMode.jsx'
@@ -46,7 +47,6 @@ import { evaluateAnchorage } from './lib/anchorageSafety.js'
 import { fenceStatus } from './lib/geoFence.js'
 import { haversine, bearing, formatDeg, cardinal, metersToNm } from './lib/geo.js'
 import { armAudio, startAlarm, stopAlarm, warnBeep } from './lib/alarm.js'
-import { sunTimes, moonPhase } from './lib/sun.js'
 import { routeLegs, routeTotalNm, crossTrackError } from './lib/route.js'
 import { detourLegRefined } from './lib/routeHazards.js'
 import { bandText } from './lib/coastBand.js'
@@ -227,6 +227,7 @@ export default function App() {
   const {
     view,
     leftPanelOpen,
+    astroOpen,
     activeDrawer,
     setActiveDrawer,
     nightMode,
@@ -384,13 +385,8 @@ export default function App() {
     setRouteOptions(routeOptions)
   }, [routeOptions, setRouteOptions])
 
-  // Sun/moon
+  // Dove si è (GPS), se no il centro della carta: sole e luna, ancoraggi
   const refPoint = geo.lat != null ? { lat: geo.lat, lon: geo.lon } : view.center
-  const sun = useMemo(
-    () => sunTimes(new Date(), refPoint.lat, refPoint.lon),
-    [Math.floor(Date.now() / 3600000), refPoint.lat.toFixed(1), refPoint.lon.toFixed(1)]
-  )
-  const moon = useMemo(() => moonPhase(new Date()), [Math.floor(Date.now() / 86400000)])
 
   // Anchorages with safety
   const refKey = `${refPoint.lat.toFixed(2)},${refPoint.lon.toFixed(2)}`
@@ -632,7 +628,13 @@ export default function App() {
       {/* LEFT panel (instruments) */}
       {leftPanelOpen && (
         <div className="h-full w-[calc(280px*var(--fs))] min-w-[200px] max-w-[45%] flex-none" style={{ minHeight: 0 }}>
-          <InstrumentPanel geo={geo} weather={weather} sun={sun} moon={moon} boatData={sk.data} depthLive={depthLive} baro={baro} />
+          <InstrumentPanel geo={geo} weather={weather} boatData={sk.data} depthLive={depthLive} baro={baro} />
+        </div>
+      )}
+      {/* LEFT panel (sole e luna) */}
+      {astroOpen && !leftPanelOpen && (
+        <div className="h-full w-[calc(280px*var(--fs))] min-w-[200px] max-w-[45%] flex-none" style={{ minHeight: 0 }}>
+          <AstroPanel point={{ lat: refPoint.lat, lon: refPoint.lon, gps: geo.lat != null }} />
         </div>
       )}
 
