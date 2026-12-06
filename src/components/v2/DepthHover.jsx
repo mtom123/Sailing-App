@@ -8,6 +8,8 @@ import { depthHere } from '../../lib/depthHere.js'
  * - Tocco (iPad): un mirino esattamente sul punto toccato e il riquadro sopra,
  *   con la punta verso il mirino: sotto il dito non si vedeva quale punto
  *   fosse. Resta finché la carta non si muove o non si tocca altrove.
+ *   Se il tocco apre anche una scheda (parco, ordinanza…), che sta sempre
+ *   sopra il punto, il riquadro passa sotto il mirino per non coprirla.
  */
 const MIN_ZOOM = 11 // più lontano i blocchi EMODnet da scaricare sarebbero troppi
 const THROTTLE_MS = 80
@@ -19,6 +21,7 @@ export function formatDepth(depth) {
 
 export default function DepthHover({ map, mapReady }) {
   const [info, setInfo] = useState(null) // { x, y, text, label, touch }
+  const [popupOpen, setPopupOpen] = useState(false)
   const reqRef = useRef(0)
   const lastRef = useRef(0)
   const timerRef = useRef(null)
@@ -75,14 +78,18 @@ export default function DepthHover({ map, mapReady }) {
       setInfo(null)
     }
 
+    const onPopup = (e) => setPopupOpen(e.type === 'popupopen')
+
     container.addEventListener('touchstart', onTouch, { passive: true })
     map.on('mousemove', onMove)
     map.on('mouseout movestart zoomstart', onOut)
+    map.on('popupopen popupclose', onPopup)
     return () => {
       clearTimeout(timerRef.current)
       container.removeEventListener('touchstart', onTouch)
       map.off('mousemove', onMove)
       map.off('mouseout movestart zoomstart', onOut)
+      map.off('popupopen popupclose', onPopup)
     }
   }, [map, mapReady])
 
@@ -100,7 +107,15 @@ export default function DepthHover({ map, mapReady }) {
       </div>
     )
   }
-  // Tocco: mirino sul punto e riquadro sopra, con la punta che lo indica
+  // Tocco: mirino sul punto e riquadro sopra (sotto se c'è una scheda aperta),
+  // con la punta che lo indica
+  const pointer = (up) => (
+    <div
+      className={`mx-auto h-0 w-0 border-x-[6px] border-x-transparent ${
+        up ? 'border-b-[7px] border-b-[rgba(18,24,30,0.85)]' : 'border-t-[7px] border-t-[rgba(18,24,30,0.85)]'
+      }`}
+    />
+  )
   return (
     <div className="pointer-events-none fixed z-[1200]" style={{ left: info.x, top: info.y }}>
       <svg width="34" height="34" viewBox="-17 -17 34 34" className="absolute -left-[17px] -top-[17px] overflow-visible">
@@ -116,10 +131,17 @@ export default function DepthHover({ map, mapReady }) {
         ))}
         <circle r="1.8" fill="#F2F2F2" />
       </svg>
-      <div className="absolute bottom-[22px] left-0 -translate-x-1/2 whitespace-nowrap">
-        <div className="glass rounded-md px-2 py-1">{value}</div>
-        <div className="mx-auto h-0 w-0 border-x-[6px] border-t-[7px] border-x-transparent border-t-[rgba(18,24,30,0.85)]" />
-      </div>
+      {popupOpen ? (
+        <div className="absolute left-0 top-[22px] -translate-x-1/2 whitespace-nowrap">
+          {pointer(true)}
+          <div className="glass rounded-md px-2 py-1">{value}</div>
+        </div>
+      ) : (
+        <div className="absolute bottom-[22px] left-0 -translate-x-1/2 whitespace-nowrap">
+          <div className="glass rounded-md px-2 py-1">{value}</div>
+          {pointer(false)}
+        </div>
+      )}
     </div>
   )
 }
