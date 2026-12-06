@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { meteoBlocked, noteMeteoStatus } from '../lib/meteoLimit.js'
 
 /*
  * Campo vento a griglia per l'overlay di frecce sulla mappa.
@@ -55,6 +56,11 @@ export default function useWindField(bounds, enabled) {
         setField(hit.field)
         return
       }
+      if (meteoBlocked()) {
+        // Limite orario superato: l'ultimo campo noto, anche di poco più in là
+        if (hit) setField(hit.field)
+        return
+      }
       if (abortRef.current) abortRef.current.abort()
       const controller = new AbortController()
       abortRef.current = controller
@@ -69,7 +75,11 @@ export default function useWindField(bounds, enabled) {
         const res = await fetch(`https://api.open-meteo.com/v1/forecast?${p}`, {
           signal: controller.signal,
         })
-        if (!res.ok) return
+        noteMeteoStatus(res.status)
+        if (!res.ok) {
+          if (hit) setField(hit.field)
+          return
+        }
         const data = await res.json()
         const list = Array.isArray(data) ? data : [data]
         const next = list

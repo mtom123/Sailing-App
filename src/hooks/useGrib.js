@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { gribGet, gribSet, gribEvict } from '../lib/cache.js'
+import { cacheKeys, gribGet, gribSet, gribEvict } from '../lib/cache.js'
+import { meteoBlocked, noteMeteoStatus } from '../lib/meteoLimit.js'
 
 /**
  * GRIB-like local field: campiona una griglia densa di punti
@@ -16,7 +17,42 @@ import { gribGet, gribSet, gribEvict } from '../lib/cache.js'
 const GRID_SIZE = 7
 const REFRESH_MS = 30 * 60 * 1000
 
-export default function useGrib(bounds, enabled) {
+/*
+ * Con `snap` (la griglia della carta) l'area si aggancia a una maglia fissa,
+ * allargata verso l'esterno: zoomando o spostandosi dentro la stessa maglia la
+ * chiave non cambia e la griglia già scaricata si riusa. Prima ogni spostamento
+ * di 0,1° ne chiedeva una nuova, e 49 punti per vento e 49 per mare valgono
+ * quasi 100 chiamate del limite orario di Open-Meteo.
+ */
+function snapStep(bounds) {
+  const span = Math.max(bounds.north - bounds.south, bounds.east - bounds.west)
+  return span <= 1 ? 0.5 : span <= 2 ? 1 : span <= 4 ? 2 : 4
+}
+function snapBounds(bounds) {
+  const st = snapStep(bounds)
+  return {
+    south: Math.floor(bounds.south / st) * st,
+    west: Math.floor(bounds.west / st) * st,
+    north: Math.ceil(bounds.north / st) * st,
+    east: Math.ceil(bounds.east / st) * st,
+  }
+}
+
+// Senza risposta da Open-Meteo: la griglia salvata più recente che copre il centro
+async function cachedCovering(lat, lon) {
+  const keys = (await cacheKeys('grib').catch(() => [])) || []
+  let best = null
+  for (const k of keys) {
+    const [s, w, n, e] = String(k).split(',').map(Number)
+    if (!(lat >= s && lat <= n && lon >= w && lon <= e)) continue
+    const v = await gribGet(k)
+    if (v && (!best || v.updatedAt > best.updatedAt)) best = v
+  }
+  return best
+}
+
+export default function useGrib(rawBounds, enabled, { snap = false } = {}) {
+  const bounds = snap && rawBounds ? snapBounds(rawBounds) : rawBounds
   const [grib, setGrib] = useState(null)
   const [currentField, setCurrentField] = useState(null)
   const [loading, setLoading] = useState(false)
@@ -40,6 +76,16 @@ export default function useGrib(bounds, enabled) {
       return undefined
     }
     const [south, west, north, east] = key.split(',').map(Number)
+
+    const showFallback = async (controller) => {
+      const v = await cachedCovering((south + north) / 2, (west + east) / 2)
+      if (!v || controller.signal.aborted) return
+      setGrib({ grid: v.grid, bounds: v.bounds, updatedAt: v.updatedAt })
+      setCurrentField({
+        grid: v.grid.map((g) => ({ lat: g.lat, lon: g.lon, times: g.times, currSpeed: g.currSpeed, currDir: g.currDir })),
+        bounds: v.bounds,
+      })
+    }
 
     async function load() {
       // Try cache first (instant)
@@ -68,6 +114,13 @@ export default function useGrib(bounds, enabled) {
       if (abortRef.current) abortRef.current.abort()
       const controller = new AbortController()
       abortRef.current = controller
+
+      // Limite orario superato da poco: niente richieste, la griglia salvata
+      if (meteoBlocked()) {
+        if (!cached) await showFallback(controller)
+        setSettledKey(key)
+        return
+      }
       setLoading(true)
 
       const points = []
@@ -102,17 +155,20 @@ export default function useGrib(bounds, enabled) {
         const [windRes, marineRes] = await Promise.allSettled([
           fetch(`https://api.open-meteo.com/v1/forecast?${windParams}`, {
             signal: controller.signal,
-          }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status)))),
+          }).then((r) => (noteMeteoStatus(r.status), r.ok ? r.json() : Promise.reject(new Error(r.status)))),
           fetch(`https://marine-api.open-meteo.com/v1/marine?${marineParams}`, {
             signal: controller.signal,
-          }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.status)))),
+          }).then((r) => (noteMeteoStatus(r.status), r.ok ? r.json() : Promise.reject(new Error(r.status)))),
         ])
 
         if (controller.signal.aborted) return
 
         const windData = windRes.status === 'fulfilled' ? windRes.value : null
         const marineData = marineRes.status === 'fulfilled' ? marineRes.value : null
-        if (!windData) return
+        if (!windData) {
+          if (!cached) await showFallback(controller)
+          return
+        }
 
         const windList = Array.isArray(windData) ? windData : [windData]
         const marineList = marineData ? (Array.isArray(marineData) ? marineData : [marineData]) : []

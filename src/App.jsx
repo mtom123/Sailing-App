@@ -310,14 +310,17 @@ export default function App() {
   // Barografo dove si è (GPS), se no dove guarda la carta
   const baro = useBarometer(geo.lat ?? view.center.lat, geo.lon ?? view.center.lon, sk.data.pressure ?? null)
   const windField = useWindField(view.bounds, windLayerOn)
-  const gribData = useGrib(view.bounds, true)
+  const gribData = useGrib(view.bounds, true, { snap: true })
   const grib = gribData?.grib || null
   // Frecce del vento all'ora del cursore del tempo (a passi di un quarto d'ora,
   // per non ridisegnare a ogni fotogramma del PLAY); su "ORA" il vento attuale
   const timeOffset = useAppStore((s) => s.timeOffset)
   const offsetQ = Math.round(timeOffset * 4) / 4
   const shownWind = useMemo(
-    () => (offsetQ !== 0 && grib ? windFieldAt(grib, Date.now() + offsetQ * 3600 * 1000) || windField : windField),
+    () =>
+      (offsetQ !== 0 || !windField.length) && grib
+        ? windFieldAt(grib, Date.now() + offsetQ * 3600 * 1000) || windField
+        : windField, // su "ORA" senza vento attuale (limite Open-Meteo): l'ora giusta della previsione
     [offsetQ, grib, windField]
   )
   const currentField = gribData?.currentField || null
