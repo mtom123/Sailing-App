@@ -32,7 +32,7 @@ import ConnectivityIndicator from './ConnectivityIndicator.jsx'
 import { BigValue, Position } from '../InstrumentPanel.jsx'
 import MapContextMenu from './MapContextMenu.jsx'
 import DepthHover, { formatDepth } from './DepthHover.jsx'
-import { depthAt } from '../../lib/depthAt.js'
+import { depthHere } from '../../lib/depthHere.js'
 import MeteogramPopup from './MeteogramPopup.jsx'
 import WaypointPopup from './WaypointPopup.jsx'
 import { LandTintLayer } from '../../lib/landTintLayer.js'
@@ -103,22 +103,26 @@ const scaleColor = (scale, v) => scale.find(([max]) => v < max)[1]
 // Ecoscandaglio (Signal K): valore vero, rosso sotto la soglia. Shom (griglia
 // 10 m): valore e rosso sotto pescaggio + margine. EMODnet (~115 m): "≈"
 // solo al largo, mai rosso; vicino alla costa e in porto "— m" grigio
-function boatDepthEl(info, warnBelowM) {
-  const shown = info && info.reliable
-  const shallow = shown && (info.source === 'Eco' ? info.shallow : info.source === 'Shom' && info.depth < warnBelowM)
+// Etichetta del fondale accanto alla barca. shown: { text, where, shallow } (depthShown)
+function boatDepthEl(shown) {
+  const shallow = shown?.shallow
   const bg = shallow ? '#FF5252' : 'rgb(var(--rgb-abyss) / 0.9)'
-  const fg = shallow ? '#0a1620' : shown ? 'var(--color-paper)' : 'var(--color-fog)'
-  const value = !shown
-    ? '— m'
-    : info.source === 'Eco'
-      ? `${formatDepth(info.depth)} m<span style="font-size:0.6em;margin-left:5px;opacity:0.75">ECO</span>`
-      : `${info.source === 'Shom' ? '' : '≈'}${formatDepth(info.depth)} m`
+  const fg = shallow ? '#0a1620' : shown?.text ? 'var(--color-paper)' : 'var(--color-fog)'
+  const value = !shown?.text ? '— m' : `${shown.text} m${shown.where === 'ECO' ? '<span style="font-size:0.6em;margin-left:5px;opacity:0.75">ECO</span>' : ''}`
   return L.divIcon({
     className: 'timone-marker',
     html: `<div style="white-space:nowrap;background:${bg};color:${fg};border:1.5px solid ${shallow ? '#0a1620' : fg};border-radius:6px;padding:1px 7px;font:700 calc(15px * var(--fs)) var(--font-mono);box-shadow:0 2px 6px rgba(0,0,0,0.5)">${value}</div>`,
     iconSize: null,
     iconAnchor: [-20, 14], // a destra della freccia
   })
+}
+
+// Cosa mostrare del fondale: l'ecoscandaglio vince, poi la fonte migliore della
+// carta (depthHere). Rosso sotto pescaggio + margine, per tutte le fonti
+function depthShown(live, here, warnBelow, where) {
+  if (live) return { text: formatDepth(live.depth), where: 'ECO', shallow: live.shallow }
+  if (!here) return { text: null, where }
+  return { text: here.text, where: here.label === 'modello' ? 'MODELLO' : 'CARTA', shallow: here.shallowBy < warnBelow }
 }
 
 function boatMarkerEl(cog) {
@@ -975,7 +979,7 @@ export default function MapView({
     r.lat = geo.lat
     r.lon = geo.lon
     const n = ++r.n
-    depthAt(geo.lat, geo.lon)
+    depthHere(geo.lat, geo.lon)
       .then((d) => n === r.n && setBoatDepth(d))
       .catch(() => n === r.n && setBoatDepth(null))
   }, [geo.lat, geo.lon])
@@ -984,8 +988,7 @@ export default function MapView({
     const map = mapRef.current
     if (!mapReady || !map || geo.lat == null || (boatDepth === undefined && !depthLive)) return
     // L'ecoscandaglio, quando c'è, vince sulla carta
-    const live = depthLive && { depth: depthLive.depth, source: 'Eco', reliable: true, shallow: depthLive.shallow }
-    const icon = boatDepthEl(live || boatDepth, boatCfg.draftM + boatCfg.safetyMarginM)
+    const icon = boatDepthEl(depthShown(depthLive, boatDepth, boatCfg.draftM + boatCfg.safetyMarginM))
     if (!markersRef.current.depth) {
       markersRef.current.depth = L.marker([geo.lat, geo.lon], { icon, interactive: false, zIndexOffset: 990 }).addTo(map)
     } else {
@@ -993,6 +996,10 @@ export default function MapView({
       markersRef.current.depth.setIcon(icon)
     }
   }, [geo.lat, geo.lon, boatDepth, depthLive?.depth, depthLive?.shallow, boatCfg.draftM, boatCfg.safetyMarginM, mapReady])
+
+  // Riquadro della profondità in basso a sinistra: sempre sotto la barca (eco, se c'è, o carta)
+  const warnBelow = (boatCfg.draftM ?? 1.9) + (boatCfg.safetyMarginM ?? 1)
+  const depthBox = geo.lat != null ? depthShown(depthLive, boatDepth, warnBelow, 'SOTTO LA BARCA') : { text: null, where: 'SENZA GPS' }
 
   // === Ancora: cerchio dell'allarme e traccia del borneggio ===
   const anchorWatch = useAppStore((s) => s.anchorWatch)
@@ -1715,9 +1722,26 @@ export default function MapView({
         <CurrentCanvas map={mapRef.current} field={currentField} timeOffset={useAppStore.getState().timeOffset} />
       )}
 
-      {/* Legenda dei colori di vento e correnti, sopra la scala */}
+      {/* Profondità, sopra la scala */}
+      {mapReady && (
+        <div
+          className={`pointer-events-none absolute bottom-[108px] left-3 z-[800] min-w-[calc(110px*var(--fs))] rounded-md border px-2.5 py-1 ${
+            depthBox.shallow ? 'border-abyss bg-danger text-abyss' : 'glass border-line text-paper'
+          }`}
+        >
+          <div className={`text-[calc(9px*var(--fs))] font-bold tracking-widest ${depthBox.shallow ? '' : 'text-fog'}`}>
+            PROFONDITÀ · {depthBox.where}
+          </div>
+          <div className="font-mono text-[calc(24px*var(--fs))] font-bold leading-tight tabular-nums">
+            {depthBox.text ?? '--'}
+            <span className="pl-1 text-[calc(12px*var(--fs))]">m</span>
+          </div>
+        </div>
+      )}
+
+      {/* Legenda dei colori di vento e correnti, sopra la scala e la profondità */}
       {mapReady && (layers.wind || (layers.current && currentField)) && (
-        <div className="glass pointer-events-none absolute bottom-[112px] left-3 z-[800] rounded-md px-2 py-1.5 text-[calc(10px*var(--fs))] font-semibold text-paper">
+        <div className="glass pointer-events-none absolute bottom-[calc(112px+58px*var(--fs))] left-3 z-[800] rounded-md px-2 py-1.5 text-[calc(10px*var(--fs))] font-semibold text-paper">
           {[
             [layers.wind, 'Vento kn', WIND_SCALE],
             [layers.current && currentField, 'Corrente kn', CURRENT_SCALE],

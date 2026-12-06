@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Navigation2, MapPin, Anchor, X, Ship, BarChart3, Bookmark, Fish } from 'lucide-react'
 import { haversine, bearing, formatDeg, metersToNm, cardinal } from '../../lib/geo.js'
-import { depthAt } from '../../lib/depthAt.js'
-import { formatDepth } from './DepthHover.jsx'
+import { depthHere } from '../../lib/depthHere.js'
 import { bandAt, bandText } from '../../lib/coastBand.js'
 import { isMilitary, ordinancesNear } from '../../lib/ordinances.js'
 import { useAppStore } from '../../store/useAppStore.js'
@@ -125,7 +124,7 @@ export default function MapContextMenu({
     if (!menu) return undefined
     let alive = true
     setDepth(undefined)
-    depthAt(menu.lat, menu.lon).then((d) => alive && setDepth(d))
+    depthHere(menu.lat, menu.lon).then((d) => alive && setDepth(d))
     return () => {
       alive = false
     }
@@ -356,12 +355,10 @@ export default function MapContextMenu({
             Profondità{' '}
             {depth === undefined ? (
               '…'
-            ) : depth && !depth.reliable ? (
-              '— (vicino a costa o in porto: dato EMODnet non affidabile)'
             ) : depth ? (
               <>
-                <span className="font-mono text-xs font-semibold text-paper">{formatDepth(depth.depth)} m</span>{' '}
-                {depth.source === 'Shom' ? '(Shom)' : '(EMODnet, indicativa)'}
+                <span className="font-mono text-xs font-semibold text-paper">{depth.text} m</span>{' '}
+                {depth.source === 'Shom' ? '(Shom)' : depth.source === 'Carta' ? '(carta)' : '(EMODnet, indicativa)'}
               </>
             ) : (
               '— (terra o nessun dato)'

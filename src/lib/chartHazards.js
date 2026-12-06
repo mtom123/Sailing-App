@@ -271,3 +271,57 @@ export function distanceCells(blocked, w, h) {
   for (let i = 0; i < w * h; i++) d[i] /= 3
   return d
 }
+
+/**
+ * Fondale della Carta TIMONE in un punto: la fascia più bassa che lo contiene
+ * ({ min, max } in metri, per esempio 8–10), e la quota scritta più vicina entro
+ * 60 m se c'è. null a terra, fuori carta o senza carta (niente rete e niente archivio).
+ */
+const SOUNDING_NEAR_M = 60
+export async function chartDepthAt(lat, lon) {
+  const info = await chartInfo().catch(() => null)
+  if (!info) return null
+  const z = Math.min(info.maxzoom ?? 14, 14)
+  const x = (lon * Math.PI * 6378137) / 180
+  const y = 6378137 * Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360))
+  const size = tileSize(z)
+  const tx = Math.floor((x + HALF) / size)
+  const ty = Math.floor((HALF - y) / size)
+  const key = `d${z}/${tx}/${ty}`
+  let part = tileCache.get(key)
+  if (!part) {
+    const buf = await cartaTile(z, tx, ty).catch(() => null)
+    if (buf == null) return null
+    const areas = []
+    const soundings = []
+    if (buf.byteLength) {
+      const vt = new VectorTile(new Pbf(new Uint8Array(buf)))
+      const depare = vt.layers.depare
+      for (let i = 0; depare && i < depare.length; i++) {
+        const f = depare.feature(i)
+        const rings = toMerc(f, z, tx, ty)
+        areas.push({ rings, bbox: bboxOf(rings), depth: Number(f.properties.d) })
+      }
+      const soundg = vt.layers.soundg
+      for (let i = 0; soundg && i < soundg.length; i++) {
+        const f = soundg.feature(i)
+        for (const [px, py] of toMerc(f, z, tx, ty)[0] || []) soundings.push({ x: px, y: py, depth: Number(f.properties.d) })
+      }
+    }
+    part = remember(key, { areas, soundings })
+  }
+  // Le fasce sono "fondale ≤ d": vale la più bassa che contiene il punto
+  let max = null
+  for (const a of part.areas) if ((max == null || a.depth < max) && inChartArea(a, x, y)) max = a.depth
+  if (max == null) return null
+  const i = BANDS.indexOf(max)
+  const min = i > 0 ? BANDS[i - 1] : 0
+  // Metri Mercator → metri veri alla latitudine
+  const k = Math.cos((lat * Math.PI) / 180)
+  let sounding = null
+  for (const s of part.soundings) {
+    const dm = Math.hypot(s.x - x, s.y - y) * k
+    if (dm <= SOUNDING_NEAR_M && (!sounding || dm < sounding.m)) sounding = { depth: s.depth, m: dm }
+  }
+  return { min, max, sounding: sounding?.depth ?? null }
+}

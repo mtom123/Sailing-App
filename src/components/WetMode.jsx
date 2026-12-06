@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { LifeBuoy, Map as MapIcon } from 'lucide-react'
 import { cardinal, formatDeg, haversine } from '../lib/geo.js'
-import { depthAt } from '../lib/depthAt.js'
+import { depthHere } from '../lib/depthHere.js'
 
 /*
  * Mani bagnate: con mare formato e mani bagnate i pulsanti piccoli non si
@@ -38,7 +38,7 @@ function useChartDepth(lat, lon, skip) {
     r.lat = lat
     r.lon = lon
     const n = ++r.n
-    depthAt(lat, lon)
+    depthHere(lat, lon)
       .then((res) => n === r.n && setD(res))
       .catch(() => n === r.n && setD(null))
   }, [lat, lon, skip])
@@ -53,8 +53,8 @@ export default function WetMode({ geo, depthLive, boat, liveWind, forecastWind, 
   let depthTile
   if (depthLive) {
     depthTile = <Tile label="PROFONDITÀ" value={fmt1(depthLive.depth)} unit="m" sub={`ECO · sotto ${depthLive.ref}`} alert={depthLive.shallow} />
-  } else if (chart?.depth != null) {
-    depthTile = <Tile label="PROFONDITÀ" value={fmt1(chart.depth)} unit="m" sub={`carta · ${chart.reliable ? chart.source : 'indicativa'}`} alert={chart.depth < minDepth} tone="text-paper" />
+  } else if (chart) {
+    depthTile = <Tile label="PROFONDITÀ" value={chart.text} unit="m" sub={chart.label === 'modello' ? 'modello EMODnet, indicativo' : 'carta'} alert={chart.shallowBy < minDepth} tone="text-paper" />
   } else {
     depthTile = <Tile label="PROFONDITÀ" value="--" unit="m" sub="nessun dato" tone="text-fog" />
   }
