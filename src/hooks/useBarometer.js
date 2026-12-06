@@ -28,7 +28,7 @@ function modelUrl(lat, lon) {
     longitude: lon.toFixed(2),
     hourly: 'pressure_msl',
     past_days: '1',
-    forecast_days: '3',
+    forecast_days: '4',
     timeformat: 'unixtime',
   })
   return `https://api.open-meteo.com/v1/forecast?${p}`

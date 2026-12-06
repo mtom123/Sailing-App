@@ -5,6 +5,7 @@ import WindCompass from './WindCompass.jsx'
 import ForecastChart from './ForecastChart.jsx'
 import CurrentChart from './CurrentChart.jsx'
 import BaroChart from './BaroChart.jsx'
+import { pressureAt } from '../lib/barometer.js'
 import { cardinal, formatCoord, formatDeg } from '../lib/geo.js'
 import { trueWind } from '../lib/boatData.js'
 
@@ -144,13 +145,39 @@ export function Position({ geo, gpsOk }) {
   )
 }
 
+// L'ora sotto il cursore dei grafici: la riga oraria più vicina
+function hourAt(hourly, ms) {
+  let best = null
+  for (const h of hourly || []) {
+    const d = Math.abs(new Date(h.t).getTime() - ms)
+    if (!best || d < best.d) best = { h, d }
+  }
+  return best && best.d <= 90 * 60000 ? best.h : null
+}
+
 export default function InstrumentPanel({ geo, weather, sun, moon, boatData, depthLive, baro }) {
   const gpsOk = geo.lat != null && !geo.error
-  const { wind, wave, hourly, pressure } = weather
+  // Cursore dei grafici, uno per tutti: muovendolo i riquadri in alto mostrano quell'ora
+  const [hoverMs, setHoverMs] = useState(null)
+  // All'ora intera: i dati sono orari, e riquadri e grafici dicono la stessa ora
+  const onHover = (ms) => setHoverMs(ms == null ? null : Math.round(ms / 3600000) * 3600000)
+  const at = hoverMs != null ? hourAt(weather.hourly, hoverMs) : null
+  const { hourly, pressure } = weather
+  const wind = at ? { speed: at.wind, gust: at.gust, dir: at.windDir } : weather.wind
+  const wave = at ? { height: at.wave, period: at.wavePeriod, dir: at.waveDir } : weather.wave
   // Il barometro è quello del barografo (dove si è, o di bordo); se manca, il meteo della carta
   const baroNow = baro?.assess?.now
-  const pressureValue = baroNow?.value ?? pressure?.value ?? null
-  const trend = pressureTrendGlyph(baroNow?.drop3h != null ? -baroNow.drop3h : pressure?.trend3h)
+  const baroSeries = baro?.measured?.length > 1 && hoverMs != null && hoverMs <= Date.now() ? baro.measured : baro?.model
+  const pressureValue =
+    hoverMs != null ? pressureAt(baroSeries, hoverMs) ?? pressureAt(baro?.model, hoverMs) : baroNow?.value ?? pressure?.value ?? null
+  const hoverDrop = hoverMs != null && baro?.model ? pressureAt(baro.model, hoverMs - 3 * 3600000) : null
+  const trend = pressureTrendGlyph(
+    hoverMs != null ? (hoverDrop != null && pressureValue != null ? pressureValue - hoverDrop : null) : baroNow?.drop3h != null ? -baroNow.drop3h : pressure?.trend3h
+  )
+  const hoverLabel =
+    hoverMs != null
+      ? new Date(hoverMs).toLocaleString('it-IT', { weekday: 'long', hour: '2-digit', minute: '2-digit' })
+      : null
 
   return (
     <div className="flex h-full flex-col border-r border-line bg-abyss">
@@ -185,7 +212,17 @@ export default function InstrumentPanel({ geo, weather, sun, moon, boatData, dep
           <WindCompass wind={wind} wave={wave} />
         </div>
 
-        <div className="grid grid-cols-3 gap-1.5 px-1.5">
+        {/* Quando il cursore dei grafici è su un'altra ora, i riquadri lo dicono; e restano
+            in vista in cima anche se i grafici toccati sono più in basso */}
+        <div className={hoverLabel ? 'sticky top-0 z-10 bg-abyss pb-1.5 pt-1 shadow-lg' : ''}>
+        <div
+          className={`mx-1.5 mb-1 rounded px-2 py-0.5 text-center text-[calc(10px*var(--fs))] font-bold tracking-wider ${
+            hoverLabel ? 'bg-phos/15 text-phos' : 'text-fog-dim'
+          }`}
+        >
+          {hoverLabel ? `PREVISIONE DI ${hoverLabel.toUpperCase()}` : 'ADESSO · muovi il dito sui grafici per vedere le altre ore'}
+        </div>
+        <div className={`grid grid-cols-3 gap-1.5 px-1.5 ${hoverLabel ? 'rounded outline outline-1 outline-phos/50' : ''}`}>
           <DataCell
             label="Vento"
             value={wind && wind.speed != null ? `${wind.speed.toFixed(0)} kn` : '--'}
@@ -228,14 +265,16 @@ export default function InstrumentPanel({ geo, weather, sun, moon, boatData, dep
           />
         </div>
 
+        </div>
+
         <div className="mt-3 border-t border-line px-1.5 pb-3 pt-2">
-          <ForecastChart hourly={hourly} />
+          <ForecastChart hourly={hourly} hoverMs={hoverMs} onHover={onHover} />
         </div>
         <div className="border-t border-line px-1.5 pb-3 pt-2">
-          <CurrentChart hourly={hourly} />
+          <CurrentChart hourly={hourly} hoverMs={hoverMs} onHover={onHover} />
         </div>
         <div className="border-t border-line px-1.5 pb-4 pt-2">
-          <BaroChart baro={baro} />
+          <BaroChart baro={baro} hoverMs={hoverMs} onHover={onHover} />
         </div>
       </div>
     </div>

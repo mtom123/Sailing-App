@@ -1,8 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { RAPID_3H, STORM_3H, alarming, baroReason, dropOver, pressureAt } from '../lib/barometer.js'
+import { CHART_PAD_L, CHART_PAD_R, CHART_W, chartWindow } from '../lib/chartTime.js'
+import ChartNow from './ChartNow.jsx'
 
 /*
- * Barografo: le ultime 24 ore e le prossime 48. La curva è il modello; se c'è il
+ * Barografo: le ultime 12 ore e le prossime 60, come gli altri grafici. La curva è il modello; se c'è il
  * barometro di bordo (Signal K) le sue letture sono la linea bianca. I tratti
  * dove si scende di 3,5 hPa in 3 ore sono arancio, da 6 hPa rossi.
  */
@@ -14,26 +16,23 @@ const C_STORM = '#FF4545'
 const C_GRID = '#242424'
 const C_TEXT = '#9BA0A6'
 
-const W = 320
-const PAD_L = 30
-const PAD_R = 6
-const PAD_T = 8
+const W = CHART_W
+const PAD_L = CHART_PAD_L
+const PAD_R = CHART_PAD_R
+const PAD_T = 12
 const PAD_B = 40
 const H = 96 + PAD_T + PAD_B
-const PAST_H = 24
-const AHEAD_H = 48
 const MIN_SPAN = 12 // hPa: due ettopascal non devono sembrare un crollo
 
 const HOUR = 3600000
 const fmtP = (v) => v.toFixed(1).replace('.', ',')
 
-export default function BaroChart({ baro }) {
-  const [hoverMs, setHoverMs] = useState(null)
-  const now = Date.now()
-  const t0 = now - PAST_H * HOUR
-  const t1 = now + AHEAD_H * HOUR
+export default function BaroChart({ baro, hoverMs = null, onHover = () => {} }) {
+  const tick = Math.floor(Date.now() / (5 * 60000))
 
   const data = useMemo(() => {
+    const win = chartWindow()
+    const { t0, t1 } = win
     const model = (baro?.model || []).filter((x) => x.t >= t0 - HOUR && x.t <= t1 + HOUR)
     const boat = (baro?.measured || []).filter((x) => x.t >= t0)
     const all = [...model, ...boat].map((x) => x.p)
@@ -49,21 +48,15 @@ export default function BaroChart({ baro }) {
     hi = Math.ceil(hi + 1)
     // Calo in 3 ore lungo la curva, per colorare i tratti
     const falls = model.map((x) => dropOver(baro.model, x.t, 3))
-    const days = []
-    const hours = []
-    for (let t = Math.ceil(t0 / HOUR) * HOUR; t <= t1; t += HOUR) {
-      const d = new Date(t)
-      const hh = d.getHours()
-      if (hh === 0) days.push({ t, label: d.toLocaleDateString('it-IT', { weekday: 'short' }) })
-      if ([6, 12, 18].includes(hh)) hours.push({ t, label: String(hh).padStart(2, '0') })
-    }
-    return { model, boat, lo, hi, falls, days, hours }
+    return { win, model, boat, lo, hi, falls }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [baro?.model, baro?.measured, Math.floor(now / (5 * 60000))])
+  }, [baro?.model, baro?.measured, tick])
 
   if (!data) return <div className="label p-2">Barografo: pressione non ancora disponibile</div>
 
-  const sx = (t) => PAD_L + ((t - t0) / (t1 - t0)) * (W - PAD_L - PAD_R)
+  const { win } = data
+  const { now } = win
+  const sx = win.sx
   const sy = (p) => PAD_T + (1 - (p - data.lo) / (data.hi - data.lo)) * (H - PAD_T - PAD_B)
   const clipX = (t) => Math.max(PAD_L, Math.min(W - PAD_R, sx(t)))
 
@@ -91,8 +84,7 @@ export default function BaroChart({ baro }) {
   const handlePointer = (e) => {
     const rect = e.currentTarget.getBoundingClientRect()
     const x = ((e.clientX - rect.left) / rect.width) * W
-    const t = t0 + ((x - PAD_L) / (W - PAD_L - PAD_R)) * (t1 - t0)
-    setHoverMs(Math.max(t0, Math.min(t1, t)))
+    onHover(win.tAt(x))
   }
 
   return (
@@ -112,7 +104,7 @@ export default function BaroChart({ baro }) {
         className="w-full touch-none"
         onPointerMove={handlePointer}
         onPointerDown={handlePointer}
-        onPointerLeave={() => setHoverMs(null)}
+        onPointerLeave={() => onHover(null)}
       >
         {/* Il passato appena più scuro: a sinistra della linea dell'ora c'è la storia */}
         <rect x={PAD_L} y={PAD_T} width={sx(now) - PAD_L} height={H - PAD_T - PAD_B} fill="#FFFFFF" opacity="0.03" />
@@ -124,7 +116,7 @@ export default function BaroChart({ baro }) {
             </text>
           </g>
         ))}
-        {data.hours.map((h) => (
+        {win.hours.map((h) => (
           <g key={`h${h.t}`}>
             <line x1={sx(h.t)} x2={sx(h.t)} y1={PAD_T} y2={H - PAD_B} stroke={C_TEXT} strokeOpacity="0.18" />
             <line x1={sx(h.t)} x2={sx(h.t)} y1={H - PAD_B} y2={H - PAD_B + 3} stroke={C_TEXT} />
@@ -133,9 +125,9 @@ export default function BaroChart({ baro }) {
             </text>
           </g>
         ))}
-        {data.days.map((d) => (
+        {win.days.map((d) => (
           <g key={`d${d.t}`}>
-            <line x1={sx(d.t)} x2={sx(d.t)} y1={PAD_T} y2={H - PAD_B + 18} stroke={C_TEXT} strokeOpacity="0.45" />
+            {!d.edge && <line x1={sx(d.t)} x2={sx(d.t)} y1={PAD_T} y2={H - PAD_B + 18} stroke={C_TEXT} strokeOpacity="0.45" />}
             <text x={sx(d.t) + 3} y={H - PAD_B + 31} fontSize="11.5" fontWeight="bold" fill={C_TEXT} style={{ textTransform: 'capitalize' }}>
               {d.label}
             </text>
@@ -146,7 +138,10 @@ export default function BaroChart({ baro }) {
           <path key={s.k} d={s.d} fill="none" stroke={s.c} strokeWidth="3.5" strokeLinecap="round" />
         ))}
         {data.boat.length > 1 && <path d={path(data.boat)} fill="none" stroke={C_BOAT} strokeWidth="1.5" strokeLinejoin="round" />}
-        <line x1={sx(now)} x2={sx(now)} y1={PAD_T} y2={H - PAD_B} stroke="#F2F2F2" strokeWidth="1" strokeDasharray="2 3" opacity="0.6" />
+        <ChartNow x={sx(now)} y1={PAD_T} y2={H - PAD_B} />
+        {hoverMs != null && (
+          <line x1={sx(hoverMs)} x2={sx(hoverMs)} y1={PAD_T} y2={H - PAD_B} stroke="#F2F2F2" strokeWidth="1" opacity="0.35" />
+        )}
         {hoverMs != null && shown != null && <circle cx={sx(showMs)} cy={sy(shown)} r="3.5" fill={C_BARO} stroke="#121212" strokeWidth="2" />}
       </svg>
       <div className={`px-1 text-[calc(10px*var(--fs))] leading-snug tabular-nums ${tone}`}>

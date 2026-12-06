@@ -1,4 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
+import { CHART_PAD_L, CHART_PAD_R, CHART_W, chartWindow, inWindow, nearestIdx } from '../lib/chartTime.js'
+import ChartNow from './ChartNow.jsx'
 
 /*
  * Previsione a 3 giorni: due pannelli impilati (small multiples) con asse
@@ -14,9 +16,9 @@ const C_GRID = '#242424'
 
 const C_TEXT = '#9BA0A6'
 
-const W = 320
-const PAD_L = 26
-const PAD_R = 6
+const W = CHART_W
+const PAD_L = CHART_PAD_L
+const PAD_R = CHART_PAD_R
 const PANEL_H = 74
 const GAP = 26
 const AXIS_H = 34 // ore e, sotto, i giorni
@@ -99,58 +101,47 @@ function Panel({ top, values, maxValue, unit, series, sx, hoverIdx }) {
   )
 }
 
-export default function ForecastChart({ hourly }) {
-  const [hoverIdx, setHoverIdx] = useState(null)
+// hoverMs / onHover: il cursore è uno solo per i tre grafici e per i riquadri in alto
+export default function ForecastChart({ hourly, hoverMs = null, onHover = () => {} }) {
 
+  // Stessa finestra degli altri grafici: 12 ore indietro, 60 avanti
+  const tick = Math.floor(Date.now() / (5 * 60000))
   const data = useMemo(() => {
-    if (!hourly || !hourly.length) return null
-    const wind = hourly.map((h) => h.wind)
-    const gust = hourly.map((h) => h.gust)
-    const wave = hourly.map((h) => h.wave)
+    const win = chartWindow()
+    const rows = inWindow(hourly, win)
+    if (rows.length < 2) return null
+    const wind = rows.map((h) => h.wind)
+    const gust = rows.map((h) => h.gust)
+    const wave = rows.map((h) => h.wave)
     const windMax = Math.max(10, ...wind.filter((v) => v != null), ...gust.filter((v) => v != null))
     const waveMax = Math.max(0.5, ...wave.filter((v) => v != null))
-    const days = []
-    const hours = [] // 06, 12, 18 di ogni giorno
-    hourly.forEach((h, i) => {
-      if (h.t.endsWith('T00:00') || i === 0) {
-        days.push({ i, label: new Date(h.t).toLocaleDateString('it-IT', { weekday: 'short' }) })
-      }
-      const hh = h.t.slice(11, 13)
-      if (h.t.endsWith(':00') && ['06', '12', '18'].includes(hh)) hours.push({ i, label: hh })
-    })
-    const nowIdx = (() => {
-      const now = Date.now()
-      let best = 0
-      hourly.forEach((h, i) => {
-        if (Math.abs(new Date(h.t) - now) < Math.abs(new Date(hourly[best].t) - now)) best = i
-      })
-      return best
-    })()
-    return { wind, gust, wave, windMax: Math.ceil(windMax / 5) * 5, waveMax: Math.ceil(waveMax * 2) / 2, days, hours, nowIdx, n: hourly.length }
-  }, [hourly])
+    return { rows, win, wind, gust, wave, windMax: Math.ceil(windMax / 5) * 5, waveMax: Math.ceil(waveMax * 2) / 2, nowIdx: nearestIdx(rows, win.now) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hourly, tick])
 
   if (!data) {
     return <div className="label p-2">Previsioni non disponibili</div>
   }
 
-  const sx = (i) => PAD_L + (i / (data.n - 1)) * (W - PAD_L - PAD_R)
+  const { win } = data
+  const sx = (i) => win.sx(data.rows[i].ms)
 
   const handlePointer = (e) => {
     const rect = e.currentTarget.getBoundingClientRect()
     const x = ((e.clientX - rect.left) / rect.width) * W
-    const idx = Math.round(((x - PAD_L) / (W - PAD_L - PAD_R)) * (data.n - 1))
-    setHoverIdx(Math.max(0, Math.min(data.n - 1, idx)))
+    onHover(win.tAt(x))
   }
 
+  const hoverIdx = hoverMs != null ? nearestIdx(data.rows, hoverMs) : null
   const idx = hoverIdx != null ? hoverIdx : data.nowIdx
-  const readout = hourly[idx]
+  const readout = data.rows[idx]
   const topWind = 12
   const topWave = topWind + PANEL_H + GAP
 
   return (
     <div>
       <div className="flex items-center justify-between px-1 pb-1">
-        <span className="label">Previsione 72h</span>
+        <span className="label">Previsione 60 h</span>
         <span className="text-[calc(10px*var(--fs))] text-paper tabular-nums">
           {new Date(readout.t).toLocaleString('it-IT', {
             weekday: 'short',
@@ -182,7 +173,7 @@ export default function ForecastChart({ hourly }) {
         className="w-full touch-none"
         onPointerMove={handlePointer}
         onPointerDown={handlePointer}
-        onPointerLeave={() => setHoverIdx(null)}
+        onPointerLeave={() => onHover(null)}
       >
         <Panel
           top={topWind}
@@ -205,51 +196,29 @@ export default function ForecastChart({ hourly }) {
           sx={sx}
           hoverIdx={hoverIdx}
         />
-        {data.hours.map((h) => (
-          <g key={`h${h.i}`}>
+        {win.hours.map((h) => (
+          <g key={`h${h.t}`}>
             {/* Semitrasparenti: leggere sia sul tema scuro sia su quello giorno */}
-            <line x1={sx(h.i)} x2={sx(h.i)} y1={topWind} y2={topWave + PANEL_H} stroke={C_TEXT} strokeOpacity="0.18" strokeWidth="1" />
+            <line x1={win.sx(h.t)} x2={win.sx(h.t)} y1={topWind} y2={topWave + PANEL_H} stroke={C_TEXT} strokeOpacity="0.18" strokeWidth="1" />
             {[topWind + PANEL_H, topWave + PANEL_H].map((y) => (
-              <line key={y} x1={sx(h.i)} x2={sx(h.i)} y1={y} y2={y + 3} stroke={C_TEXT} strokeWidth="1" />
+              <line key={y} x1={win.sx(h.t)} x2={win.sx(h.t)} y1={y} y2={y + 3} stroke={C_TEXT} strokeWidth="1" />
             ))}
-            <text x={sx(h.i)} y={topWave + PANEL_H + 14} textAnchor="middle" fontSize="10.5" fill={C_TEXT}>
+            <text x={win.sx(h.t)} y={topWave + PANEL_H + 14} textAnchor="middle" fontSize="10.5" fill={C_TEXT}>
               {h.label}
             </text>
           </g>
         ))}
-        {data.days.map((d) => (
-          <g key={d.i}>
-            <line
-              x1={sx(d.i)}
-              x2={sx(d.i)}
-              y1={topWind}
-              y2={topWave + PANEL_H + 18}
-              stroke={C_TEXT}
-              strokeOpacity="0.45"
-              strokeWidth="1"
-            />
-            <text
-              x={sx(d.i) + 3}
-              y={topWave + PANEL_H + 31}
-              fontSize="11.5"
-              fontWeight="bold"
-              fill={C_TEXT}
-              style={{ textTransform: 'uppercase' }}
-            >
+        {win.days.map((d) => (
+          <g key={`d${d.t}`}>
+            {!d.edge && (
+              <line x1={win.sx(d.t)} x2={win.sx(d.t)} y1={topWind} y2={topWave + PANEL_H + 18} stroke={C_TEXT} strokeOpacity="0.45" strokeWidth="1" />
+            )}
+            <text x={win.sx(d.t) + 3} y={topWave + PANEL_H + 31} fontSize="11.5" fontWeight="bold" fill={C_TEXT} style={{ textTransform: 'uppercase' }}>
               {d.label}
             </text>
           </g>
         ))}
-        <line
-          x1={sx(data.nowIdx)}
-          x2={sx(data.nowIdx)}
-          y1={topWind}
-          y2={topWave + PANEL_H}
-          stroke="#F2F2F2"
-          strokeWidth="1"
-          strokeDasharray="2 3"
-          opacity="0.6"
-        />
+        <ChartNow x={win.sx(win.now)} y1={topWind} y2={topWave + PANEL_H} />
         {hoverIdx != null && (
           <line
             x1={sx(hoverIdx)}

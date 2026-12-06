@@ -18,7 +18,9 @@ function buildForecastUrl(lat, lon) {
     current: 'wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl',
     hourly: 'wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl',
     wind_speed_unit: 'kn',
-    forecast_days: '3',
+    // Da ieri a 3 giorni avanti: i grafici mostrano 12 ore indietro e 60 avanti
+    past_days: '1',
+    forecast_days: '4',
     timezone: 'auto',
   })
   return `https://api.open-meteo.com/v1/forecast?${p}`
@@ -30,7 +32,8 @@ function buildMarineUrl(lat, lon) {
     longitude: lon.toFixed(3),
     current: 'wave_height,wave_direction,wave_period',
     hourly: 'wave_height,wave_direction,wave_period,ocean_current_velocity,ocean_current_direction',
-    forecast_days: '3',
+    past_days: '1',
+    forecast_days: '4',
     timezone: 'auto',
   })
   return `https://marine-api.open-meteo.com/v1/marine?${p}`
@@ -135,6 +138,8 @@ export default function useOpenMeteo(lat, lon) {
           gust: fh?.wind_gusts_10m?.[i] ?? null,
           windDir: fh?.wind_direction_10m?.[i] ?? null,
           wave: mh?.wave_height?.[i] ?? null,
+          wavePeriod: mh?.wave_period?.[i] ?? null,
+          waveDir: mh?.wave_direction?.[i] ?? null,
           current: mh?.ocean_current_velocity?.[i] != null ? mh.ocean_current_velocity[i] * KMH_TO_KN : null,
           currentDir: mh?.ocean_current_direction?.[i] ?? null,
         }))

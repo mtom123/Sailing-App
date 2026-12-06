@@ -944,7 +944,11 @@ function WeatherDetail({ weather }) {
   const { wind, wave, pressure, hourly } = weather
   if (!hourly) return <div className="p-4 text-sm text-fog">Caricamento meteo…</div>
   const now = Date.now()
-  const next24 = hourly.filter((h) => new Date(h.t + 'Z').getTime() < now + 24 * 3600 * 1000)
+  // Le ore da adesso alle prossime 24 (la serie parte da ieri)
+  const next24 = hourly.filter((h) => {
+    const t = new Date(h.t).getTime()
+    return t >= now - 3600 * 1000 && t < now + 24 * 3600 * 1000
+  })
   return (
     <div className="p-3 space-y-3">
       <div>
