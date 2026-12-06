@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { haversine } from '../lib/geo.js'
 import { CURRENT, deleteTrack, getTrack, listTracks, putTrack } from '../lib/trackStore.js'
 import { trackStats } from '../lib/trackStats.js'
+import { MAX_ACCURACY_M, cleanSegments, screenFix } from '../lib/trackFilter.js'
 
 /*
  * Registro di bordo, come i plotter: registra, metti in pausa, riprendi,
@@ -10,13 +11,14 @@ import { trackStats } from '../lib/trackStats.js'
  * restano in archivio e si possono mostrare sulla carta.
  *
  * Un punto ogni MIN_STEP_M, o ogni MAX_GAP_MS anche da fermi (per la
- * durata), scartando i fix poco precisi. Mentre registra tiene lo schermo
- * acceso: su iPad un'app web a schermo spento non riceve il GPS.
+ * durata), scartando i fix poco precisi e i salti impossibili (trackFilter).
+ * Mentre registra tiene lo schermo acceso: su iPad un'app web a schermo
+ * spento non riceve il GPS. Sulla carta, nelle statistiche e nel GPX le
+ * tracce passano dallo stesso filtro, anche quelle registrate prima.
  */
 
 const MIN_STEP_M = 10
 const MAX_GAP_MS = 120000
-const MAX_ACCURACY_M = 50
 const SAVE_EVERY = 10 // punti
 
 const defaultName = (ts) =>
@@ -29,6 +31,7 @@ export default function useTrack(geo) {
   const [shown, setShown] = useState({}) // id -> traccia completa mostrata sulla carta
   const [wakeLock, setWakeLock] = useState(null) // 'on' | 'unsupported' | null
   const sinceSave = useRef(0)
+  const filter = useRef({}) // ultima posizione buona e fix in attesa di conferma
   const currentRef = useRef(null)
   currentRef.current = current
 
@@ -53,15 +56,26 @@ export default function useTrack(geo) {
     if (status !== 'recording' || geo.lat == null || !currentRef.current) return
     if (geo.accuracy != null && geo.accuracy > MAX_ACCURACY_M) return
     const ts = geo.ts || Date.now()
+    const verdict = screenFix(filter.current, { lat: geo.lat, lon: geo.lon, ts, acc: geo.accuracy })
+    if (verdict === 'jump') return
     const track = currentRef.current
-    const seg = track.segments[track.segments.length - 1]
+    let segments = track.segments
+    // Posizione nuova confermata dopo un salto: tratto nuovo, niente linea del salto
+    if (verdict === 'reset' && segments[segments.length - 1].length) segments = [...segments, []]
+    const seg = segments[segments.length - 1]
     const last = seg[seg.length - 1]
     if (last) {
       const d = haversine(last[0], last[1], geo.lat, geo.lon)
       if (d < MIN_STEP_M && ts - last[2] < MAX_GAP_MS) return
     }
-    const point = [Math.round(geo.lat * 1e6) / 1e6, Math.round(geo.lon * 1e6) / 1e6, ts, geo.sog != null ? Math.round(geo.sog * 10) / 10 : null]
-    const next = { ...track, segments: [...track.segments.slice(0, -1), [...seg, point]] }
+    const point = [
+      Math.round(geo.lat * 1e6) / 1e6,
+      Math.round(geo.lon * 1e6) / 1e6,
+      ts,
+      geo.sog != null ? Math.round(geo.sog * 10) / 10 : null,
+      geo.accuracy != null ? Math.round(geo.accuracy) : null,
+    ]
+    const next = { ...track, segments: [...segments.slice(0, -1), [...seg, point]] }
     setCurrent(next)
     if (++sinceSave.current >= SAVE_EVERY) {
       sinceSave.current = 0
@@ -106,6 +120,7 @@ export default function useTrack(geo) {
   const start = () => {
     const now = Date.now()
     const track = { id: CURRENT, name: defaultName(now), start: now, segments: [[]] }
+    filter.current = {}
     setCurrent(track)
     setStatus('recording')
     persist(track, 'recording')
@@ -120,6 +135,7 @@ export default function useTrack(geo) {
   const resume = () => {
     const track = currentRef.current
     const next = { ...track, segments: [...track.segments.filter((s) => s.length), []] }
+    filter.current = {}
     setCurrent(next)
     setStatus('recording')
     persist(next, 'recording')
@@ -132,7 +148,7 @@ export default function useTrack(geo) {
     const segments = track.segments.filter((s) => s.length)
     if (segments.flat().length >= 2) {
       const end = Date.now()
-      const done = { id: `t${track.start}`, name: track.name, start: track.start, end, segments, stats: trackStats(segments, track.start, end) }
+      const done = { id: `t${track.start}`, name: track.name, start: track.start, end, segments, stats: trackStats(cleanSegments(segments), track.start, end) }
       await putTrack(done).catch(() => {})
     }
     await deleteTrack(CURRENT).catch(() => {})
@@ -164,16 +180,22 @@ export default function useTrack(geo) {
       return
     }
     const t = await getTrack(id)
-    if (t) setShown((s) => ({ ...s, [id]: t }))
+    if (t) setShown((s) => ({ ...s, [id]: { ...t, segments: cleanSegments(t.segments) } }))
   }
 
-  const getFull = (id) => getTrack(id)
+  // Il GPX esce pulito, come la traccia sulla carta
+  const getFull = async (id) => {
+    const t = await getTrack(id)
+    return t && { ...t, segments: cleanSegments(t.segments) }
+  }
 
-  const stats = useMemo(() => (current ? trackStats(current.segments, current.start) : null), [current])
+  // Sulla carta e nei numeri la traccia in corso passa dal filtro (anche i punti di prima)
+  const clean = useMemo(() => (current ? { ...current, segments: cleanSegments(current.segments) } : null), [current])
+  const stats = useMemo(() => (clean ? trackStats(clean.segments, clean.start) : null), [clean])
 
   return {
     status,
-    current,
+    current: clean,
     stats,
     wakeLock,
     saved,

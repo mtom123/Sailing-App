@@ -4,7 +4,8 @@
  * starebbero. La traccia in registrazione si salva con id CURRENT, così non
  * si perde se l'app si chiude o si ricarica.
  *
- * Traccia: { id, name, start, end, status?, segments: [[[lat, lon, ts, sog]]] }
+ * Traccia: { id, name, start, end, status?, segments: [[[lat, lon, ts, sog, acc]]] }
+ * (acc: precisione del fix in metri, dalle tracce del 6 dicembre 2026)
  * (ogni pausa apre un nuovo tratto), più stats calcolate al salvataggio.
  */
 
