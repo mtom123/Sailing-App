@@ -1812,7 +1812,8 @@ export default function MapView({
             onClick={() => setActiveDrawer('log')}
             className={`glass mt-1.5 flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[calc(10px*var(--fs))] font-bold tracking-widest ${trackRec.paused ? 'text-warn' : 'text-danger'}`}
           >
-            <span className={`inline-block h-2 w-2 rounded-full ${trackRec.paused ? 'bg-warn' : 'bg-danger animate-pulse'}`} />
+            {/* Fermo, non lampeggia: un'animazione continua tiene lo schermo a ridisegnare per ore */}
+            <span className={`inline-block h-2 w-2 rounded-full ${trackRec.paused ? 'bg-warn' : 'bg-danger'}`} />
             {trackRec.paused ? 'PAUSA' : 'REC'} {trackRec.distanceNm.toFixed(1)} nm
           </button>
         )}

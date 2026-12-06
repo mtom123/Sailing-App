@@ -13,9 +13,34 @@
  * l'iPad ha coperto l'app (Centro di controllo): non è un blocco vero.
  * canvasMs, mapMs e jsonMs dicono dove è andato il tempo: disegno sui canvas,
  * gestori di fine spostamento e zoom della carta, lettura di JSON grandi.
+ *
+ * Spento di serie: guarda ogni fotogramma e scrive il battito ogni secondo,
+ * e sull'iPad questo consuma batteria per ore. Si accende dalle impostazioni
+ * solo quando serve cercare un blocco (vale dall'apertura successiva).
  */
 
 const KEY = 'timone.stalls'
+const ON_KEY = 'timone.stallLog'
+
+export function stallLogOn() {
+  try {
+    return localStorage.getItem(ON_KEY) === 'on'
+  } catch {
+    return false
+  }
+}
+
+export function setStallLogOn(on) {
+  try {
+    if (on) localStorage.setItem(ON_KEY, 'on')
+    else {
+      localStorage.removeItem(ON_KEY)
+      localStorage.removeItem(BEAT_KEY)
+    }
+  } catch {
+    // niente
+  }
+}
 const MIN_STALL_MS = 700
 const MAX_ENTRIES = 20
 const BEAT_KEY = 'timone.beat'
@@ -145,6 +170,7 @@ function collectLastBeat() {
 
 /** Avvia il registro; getLayers() dà i livelli accesi. Ritorna la funzione per fermarlo. */
 export function startStallLog(map, getLayers) {
+  if (!stallLogOn()) return () => {}
   collectLastBeat()
   const stopProbe = startProbe(map)
   let last = performance.now()

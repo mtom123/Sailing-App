@@ -4,7 +4,7 @@ import { useAppStore } from '../store/useAppStore.js'
 import { BOAT_LIBRARY, registerCustomPolar, listAvailablePolars } from '../routing/polarSolver.js'
 import { parsePolarFile, saveCustomPolar, listCustomPolars } from '../lib/polarParser.js'
 import PolarViewer from './PolarViewer.jsx'
-import { clearStalls, readStalls } from '../lib/stallLog.js'
+import { clearStalls, readStalls, setStallLogOn, stallLogOn } from '../lib/stallLog.js'
 import { clearStarts, readStarts } from '../lib/startLog.js'
 import { lastBackupAt, makeBackup, markBackupDone, readBackup, restoreBackup } from '../lib/backup.js'
 import { shareFile } from '../lib/route.js'
@@ -118,6 +118,7 @@ function BackupSection() {
 function StartsSection() {
   const [starts, setStarts] = useState(readStarts)
   const [copied, setCopied] = useState(false)
+  const [on, setOn] = useState(stallLogOn)
   const btn = 'touch flex-1 rounded-md border border-line bg-surface py-2 text-[calc(10px*var(--fs))] font-semibold tracking-widest text-paper disabled:opacity-40'
   const last = starts[0]
   return (
@@ -157,6 +158,7 @@ function StartsSection() {
 function StallsSection() {
   const [stalls, setStalls] = useState(readStalls)
   const [copied, setCopied] = useState(false)
+  const [on, setOn] = useState(stallLogOn)
   const btn = 'touch flex-1 rounded-md border border-line bg-surface py-2 text-[calc(10px*var(--fs))] font-semibold tracking-widest text-paper disabled:opacity-40'
   const copy = async () => {
     await navigator.clipboard.writeText(JSON.stringify(stalls, null, 1))
@@ -164,6 +166,19 @@ function StallsSection() {
   }
   return (
     <Section title="Blocchi della carta">
+      <button
+        type="button"
+        onClick={() => {
+          setStallLogOn(!on)
+          setOn(!on)
+        }}
+        className={`touch mb-1.5 w-full rounded-md border py-2 text-[calc(10px*var(--fs))] font-semibold tracking-widest ${on ? 'border-warn bg-warn/15 text-warn' : 'border-line bg-surface text-fog'}`}
+      >
+        {on ? 'REGISTRO ACCESO · SPEGNI' : 'REGISTRO SPENTO · ACCENDI'}
+      </button>
+      <div className="pb-1.5 text-[calc(10px*var(--fs))] leading-relaxed text-fog-dim">
+        Serve solo a cercare i blocchi: acceso consuma batteria. Vale dalla prossima apertura di TIMONE.
+      </div>
       <div className="pb-1.5 text-[calc(10px*var(--fs))] leading-relaxed text-fog">
         {stalls.length
           ? `${stalls.length} registrati, il più lungo di ${(Math.max(...stalls.map((s) => s.ms)) / 1000).toFixed(1).replace('.', ',')} s. Fino alla chiusura dell'app: ${stalls.filter((s) => s.closed).length}. Ultimo a scala ${stalls[0].scale}.`
