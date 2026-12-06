@@ -28,6 +28,13 @@ const OW_DEPTH = ['depth-shading', 'depth-areas', 'unsurveyed', 'depth-hillshade
 // Zone vietate e consentite: le disegna già TIMONE, con regole e stagioni
 const OW_ZONES = ['allowed-areas', 'allowed-areas-labels', 'restricted-areas', 'restricted-areas-stubs', 'restricted-areas-label', 'restricted-areas-fill', 'restricted-areas-fill-pattern']
 // Fari, boe e segnali: si accendono e spengono con "Fari e boe"
+// Dettagli di terra che a una carta nautica non servono: 232 strati di
+// strade, nomi delle vie, punti di interesse, fermate, numeri civici, edifici
+// e il rilievo ombreggiato. Su iPad ogni tassello nuovo li elaborava tutti e
+// la carta si fermava per secondi a zoom bassi. Spenti di serie, si
+// riaccendono da Layer → "Strade e rilievo a terra".
+const LAND_DETAIL = new Set(['streets', 'street_labels', 'street_polygons', 'bridges', 'pois', 'public_transport', 'addresses', 'buildings', 'boundary_labels'])
+const isLandDetail = (layer) => layer.type === 'hillshade' ? layer.source === 'elevation' : layer.source === 'versatiles-shortbread' && LAND_DETAIL.has(layer['source-layer'])
 const isSeamark = (layer) => layer.source === 'seamap' && (layer['source-layer'] === 'seamark' || layer['source-layer'] === 'light') && !OW_ZONES.includes(layer.id)
 
 const LEVELS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
@@ -147,6 +154,7 @@ export const TimoneGL = MaplibreGL.extend({
       // carta di riserva di Leaflet (costa OSM), non un mare vuoto
       if (gl.getLayer('background')) gl.setLayoutProperty('background', 'visibility', 'none')
       this._applySeamarks()
+      this._applyLand()
       const credits = await addTimoneDepths(gl, this.options.safety)
       this._ready = true
       this._applySafety()
@@ -175,6 +183,20 @@ export const TimoneGL = MaplibreGL.extend({
     this._applySeamarks()
   },
 
+  setLandDetail(on) {
+    if (on === !!this.options.landDetail) return
+    this.options.landDetail = on
+    this._applyLand()
+  },
+
+  _applyLand() {
+    const gl = this._glMap
+    const style = gl?.getStyle()
+    if (!style) return
+    const vis = this.options.landDetail ? 'visible' : 'none'
+    for (const layer of style.layers) if (isLandDetail(layer)) gl.setLayoutProperty(layer.id, 'visibility', vis)
+  },
+
   _applySafety() {
     const gl = this._glMap
     if (!gl || !this._ready || !gl.getLayer('carta-depare')) return
@@ -194,12 +216,15 @@ export const TimoneGL = MaplibreGL.extend({
 })
 
 // Lo stile si prepara prima (indirizzi su timone://, anche dall'archivio offline)
-export async function timoneChart({ safety, seamarks, onLost }) {
+export async function timoneChart({ safety, seamarks, landDetail, onLost }) {
   const style = await chartStyle()
+  // Dettagli di terra spenti già nello stile: così non si scaricano né si elaborano all'apertura
+  if (!landDetail) for (const layer of style.layers || []) if (isLandDetail(layer)) layer.layout = { ...layer.layout, visibility: 'none' }
   return new TimoneGL({
     style,
     safety,
     seamarks,
+    landDetail: !!landDetail,
     onLost,
     // iPad: canvas WebGL poco più grande della vista e al massimo retina 2×
     padding: 0.05,

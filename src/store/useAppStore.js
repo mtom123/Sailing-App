@@ -69,6 +69,7 @@ export const useAppStore = create(
         offlineZonesWide: true,
         marks: true,
         sightings: true,
+        landDetail: false, // strade e rilievo sulla Carta TIMONE: pesanti su iPad
       },
       toggleLayer: (key) =>
         set((s) => ({ layers: { ...s.layers, [key]: !s.layers[key] } })),

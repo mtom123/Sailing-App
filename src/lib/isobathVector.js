@@ -127,46 +127,71 @@ export function buildIsobaths(grid) {
     return ringsAt.get(depth)
   }
 
-  const lines = []
-  for (const depth of ISOBATH_LEVELS) {
-    for (const ring of rings(depth)) {
-      for (const { points, closed } of splitOnFrame(ring, width, height)) {
-        lines.push({ depth, path: chaikin(points, closed).map(toLatLng) })
+  // Ogni parte si calcola alla prima lettura: le fasce personali (DepthZoneLayer)
+  // usano solo gli anelli di poche profondità e la fascia incerta, e
+  // calcolare anche tutte le isobate e le fasce azzurre fermava l'iPad per
+  // più di un secondo a ogni nuovo gruppo di blocchi
+  const lazy = (fn) => {
+    let value
+    let done = false
+    return () => {
+      if (!done) {
+        value = fn()
+        done = true
       }
+      return value
     }
   }
 
+  const lines = lazy(() => {
+    const out = []
+    for (const depth of ISOBATH_LEVELS) {
+      for (const ring of rings(depth)) {
+        for (const { points, closed } of splitOnFrame(ring, width, height)) {
+          out.push({ depth, path: chaikin(points, closed).map(toLatLng) })
+        }
+      }
+    }
+    return out
+  })
+
   // Fascia tra due profondità = (fondale ≥ -giù) meno (fondale ≥ -su):
   // gli anelli dei due livelli insieme, riempiti con la regola evenodd
-  const bands = []
-  let upper = 0
-  for (const [depth, color, opacity] of SHALLOW_BANDS) {
-    const ringsBand = [...rings(depth), ...rings(upper)].map((r) => chaikin(r, true).map(toLatLng))
-    if (ringsBand.length) bands.push({ color, opacity, rings: ringsBand })
-    upper = depth
-  }
+  const bands = lazy(() => {
+    const out = []
+    let upper = 0
+    for (const [depth, color, opacity] of SHALLOW_BANDS) {
+      const ringsBand = [...rings(depth), ...rings(upper)].map((r) => chaikin(r, true).map(toLatLng))
+      if (ringsBand.length) out.push({ color, opacity, rings: ringsBand })
+      upper = depth
+    }
+    return out
+  })
+
   // Fascia costiera incerta: entro UNCERTAIN_CELLS celle (~230 m) da celle di
   // terra, a 0 m o senza dato. Lì la griglia da ~115 m "spalma" il fondale
   // verso lo zero (Capo San Donato: 1–2 m per 300 m fuori dal porto): niente
   // colori di profondità, ma un tratteggio "dato incerto"
-  const near = new Float64Array(width * height)
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      if (!(grid.values[y * width + x] > -0.5)) continue
-      for (let dy = -UNCERTAIN_CELLS; dy <= UNCERTAIN_CELLS; dy++) {
-        const yy = y + dy
-        if (yy < 0 || yy >= height) continue
-        for (let dx = -UNCERTAIN_CELLS; dx <= UNCERTAIN_CELLS; dx++) {
-          const xx = x + dx
-          if (xx >= 0 && xx < width && dx * dx + dy * dy <= UNCERTAIN_CELLS * UNCERTAIN_CELLS + 1) near[yy * width + xx] = 1
+  const uncertainRings = lazy(() => {
+    const near = new Float64Array(width * height)
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        if (!(grid.values[y * width + x] > -0.5)) continue
+        for (let dy = -UNCERTAIN_CELLS; dy <= UNCERTAIN_CELLS; dy++) {
+          const yy = y + dy
+          if (yy < 0 || yy >= height) continue
+          for (let dx = -UNCERTAIN_CELLS; dx <= UNCERTAIN_CELLS; dx++) {
+            const xx = x + dx
+            if (xx >= 0 && xx < width && dx * dx + dy * dy <= UNCERTAIN_CELLS * UNCERTAIN_CELLS + 1) near[yy * width + xx] = 1
+          }
         }
       }
     }
-  }
-  const uncertainRings = gen
-    .contour(near, 0.5)
-    .coordinates.flat()
-    .map((r) => chaikin(r, true).map(toLatLng))
+    return gen
+      .contour(near, 0.5)
+      .coordinates.flat()
+      .map((r) => chaikin(r, true).map(toLatLng))
+  })
 
   // Anelli lisci (lat, lon) dell'area meno profonda di `depth` (terra compresa),
   // per le fasce personali: calcolati alla prima richiesta e tenuti
@@ -175,5 +200,16 @@ export function buildIsobaths(grid) {
     if (!smooth.has(depth)) smooth.set(depth, rings(depth).map((r) => chaikin(r, true).map(toLatLng)))
     return smooth.get(depth)
   }
-  return { lines, bands, ringsLatLng, uncertainRings }
+  return {
+    get lines() {
+      return lines()
+    },
+    get bands() {
+      return bands()
+    },
+    get uncertainRings() {
+      return uncertainRings()
+    },
+    ringsLatLng,
+  }
 }

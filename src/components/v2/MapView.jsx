@@ -412,6 +412,7 @@ export default function MapView({
     return new TimoneChartLayer({
       safety: safetyDepth(st.boat),
       seamarks: !!st.layers.seamarks,
+      landDetail: !!st.layers.landDetail,
       fallback: () => makeBaseLayer('chart'),
       onFallback: () => setChartFailed(true),
     })
@@ -693,6 +694,7 @@ export default function MapView({
       map.addLayer(refs.base)
     }
     refs.base.setSeamarks?.(!!layers.seamarks)
+    refs.base.setLandDetail?.(!!layers.landDetail)
     // Gli scaricamenti per l'offline prendono anche la Carta TIMONE se è lo sfondo
     setOfflineLayers({ timoneChart: timoneOn })
     // Isobate: senza riempimento e chiare sul satellite
@@ -721,7 +723,7 @@ export default function MapView({
     setVis(refs.isobathBaleari, depths)
     setVis(refs.seamarks, layers.seamarks && !timoneOn)
     setVis(refs.coastBand, layers.coastBand)
-  }, [baseStyle, chartFailed, layers.bathy, layers.posidonia, layers.shomRelief, layers.isobaths, layers.seamarks, layers.coastBand, mapReady])
+  }, [baseStyle, chartFailed, layers.bathy, layers.posidonia, layers.shomRelief, layers.isobaths, layers.seamarks, layers.landDetail, layers.coastBand, mapReady])
 
   // Fondale di sicurezza della Carta TIMONE al cambio del pescaggio
   const draftM = useAppStore((s) => s.boat?.draftM)
@@ -2162,6 +2164,7 @@ function MapButton({ active, danger, onClick, title, children }) {
 
 // Con la Carta TIMONE questi fondali sono già nella carta
 const TIMONE_HAS = ['bathy', 'isobaths', 'shomRelief']
+const TIMONE_ONLY = ['landDetail']
 
 function LayerPopover({ onClose, onDownloadArea }) {
   const { layers, toggleLayer, baseStyle, setBaseStyle } = useAppStore()
@@ -2176,6 +2179,10 @@ function LayerPopover({ onClose, onDownloadArea }) {
         { key: 'shomRelief', label: 'Rilievo HD Francia (Shom)' },
         { key: 'posidonia', label: 'Posidonia e fondali (Liguria)' },
       ],
+    ],
+    [
+      'Terra',
+      [{ key: 'landDetail', label: 'Strade e rilievo (carta più lenta)' }],
     ],
     [
       'Pesca',
@@ -2259,10 +2266,12 @@ function LayerPopover({ onClose, onDownloadArea }) {
             </button>
           ))}
         </div>
-        {LAYER_GROUPS.map(([group, defs]) => (
+        {LAYER_GROUPS.filter(([, defs]) => baseStyle === 'timone' || defs.some((l) => !TIMONE_ONLY.includes(l.key))).map(([group, defs]) => (
           <div key={group}>
             <div className="label pb-1 pt-2">{group}</div>
-            {defs.filter((l) => !(baseStyle === 'timone' && TIMONE_HAS.includes(l.key))).map((l) => (
+            {defs
+              .filter((l) => !(baseStyle === 'timone' && TIMONE_HAS.includes(l.key)) && (baseStyle === 'timone' || !TIMONE_ONLY.includes(l.key)))
+              .map((l) => (
               <button
                 key={l.key}
                 type="button"

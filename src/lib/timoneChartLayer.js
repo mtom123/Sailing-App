@@ -33,6 +33,7 @@ export const TimoneChartLayer = L.Layer.extend({
         timoneChart({
           safety: this.options.safety,
           seamarks: this.options.seamarks,
+          landDetail: this.options.landDetail,
           onLost: (why) => this._alive && this._fail(why),
         })
       )
@@ -59,6 +60,11 @@ export const TimoneChartLayer = L.Layer.extend({
   setSeamarks(on) {
     this.options.seamarks = on
     this._gl?.setSeamarks(on)
+  },
+
+  setLandDetail(on) {
+    this.options.landDetail = on
+    this._gl?.setLandDetail(on)
   },
 
   failed() {
