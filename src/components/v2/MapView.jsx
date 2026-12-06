@@ -1925,11 +1925,23 @@ export default function MapView({
       {/* Left panel toggle */}
       <button
         type="button"
-        title={leftPanelOpen ? 'Nascondi strumenti' : 'Mostra strumenti'}
+        title={leftPanelOpen ? 'Chiudi il meteo' : 'Apri il meteo'}
         onClick={() => setLeftPanelOpen(!leftPanelOpen)}
-        className="glass absolute left-0 top-1/2 z-[950] flex h-16 w-7 -translate-y-1/2 items-center justify-center rounded-r-lg"
+        className={`glass absolute left-0 top-1/2 z-[950] flex w-7 -translate-y-1/2 flex-col items-center justify-center gap-1 rounded-r-lg ${
+          leftPanelOpen ? 'h-16' : 'h-28 text-phos'
+        }`}
       >
-        {leftPanelOpen ? <ChevronLeft size={16} /> : <ChevronRight size={16} />}
+        {leftPanelOpen ? (
+          <ChevronLeft size={16} />
+        ) : (
+          <>
+            <ChevronRight size={16} />
+            {/* Chiuso, la linguetta dice cosa apre */}
+            <span className="text-[calc(10px*var(--fs))] font-bold tracking-[0.2em]" style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)' }}>
+              METEO
+            </span>
+          </>
+        )}
       </button>
 
       {/* Layer popover */}

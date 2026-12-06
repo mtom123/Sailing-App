@@ -10,9 +10,10 @@ import { cardinal, formatCoord, formatDeg } from '../lib/geo.js'
 import { trueWind } from '../lib/boatData.js'
 
 /*
- * Sidebar sinistra: strumenti di navigazione.
- * SOG e COG giganti dal GPS dell'iPad, bussola del vento analogica,
- * dati numerici vento/onde, grafici 72h e sorgente AIS.
+ * Sidebar sinistra: il pannello meteo. Bussola del vento, riquadri di vento,
+ * onda e barometro, grafici di previsione, corrente e barografo; gli strumenti
+ * di bordo se arrivano da Signal K. SOG, COG e posizione sono sulla carta
+ * quando il pannello è chiuso.
  */
 
 export function BigValue({ label, value, unit }) {
@@ -246,8 +247,8 @@ export default function InstrumentPanel({ geo, weather, sun, moon, boatData, dep
       </div>
 
       <div className="relative flex min-h-0 flex-1 flex-col">
-      {/* Con il dito sui grafici: bussola e riquadri dell'ora scelta al posto di SOG, COG e
-          posizione, fermi in alto mentre si scorre */}
+      {/* Con il dito sui grafici: bussola e riquadri dell'ora scelta fermi in alto mentre si
+          scorre, sovrapposti (i grafici sotto il dito non si spostano) */}
       {hoverLabel && (
         <div className="absolute inset-x-0 top-0 z-20 border-b border-phos/40 bg-abyss pb-2 shadow-lg">
           <div className="px-3 py-1.5">
@@ -256,20 +257,8 @@ export default function InstrumentPanel({ geo, weather, sun, moon, boatData, dep
           {boxes}
         </div>
       )}
-      <div className="flex gap-1.5 p-1.5">
-        <BigValue
-          label="SOG"
-          value={geo.sog != null ? geo.sog.toFixed(1) : '--'}
-          unit="kn"
-        />
-        <BigValue
-          label="COG"
-          value={geo.cog != null ? formatDeg(geo.cog) : '---'}
-          unit="°"
-        />
-      </div>
-
-      <Position geo={geo} gpsOk={gpsOk} />
+      {/* SOG, COG e posizione stanno sulla carta quando il pannello è chiuso (FloatingHUD):
+          qui il pannello è del meteo */}
       <BoatInstruments data={boatData} depthLive={depthLive} />
 
       <div className="panel-scroll min-h-0 flex-1">
