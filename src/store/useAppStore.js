@@ -75,7 +75,8 @@ export const useAppStore = create(
       setLayers: (layers) => set({ layers }),
 
       // === UI panels ===
-      leftPanelOpen: true,
+      // All'avvio solo la carta: meteo e sole e luna si aprono dalle linguette
+      leftPanelOpen: false,
       // Le due schermate a sinistra si escludono: aprendone una si chiude l'altra
       setLeftPanelOpen: (leftPanelOpen) => set(leftPanelOpen ? { leftPanelOpen, astroOpen: false } : { leftPanelOpen }),
       astroOpen: false,
