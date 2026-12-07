@@ -1145,6 +1145,17 @@ export default function MapView({
     return () => map.removeLayer(group)
   }, [mob, mobEst?.lat, mobEst?.lon, mobEst?.radiusM, mobEst?.minutes, mapReady])
 
+  // Un tocco sul percorso della regata (linee o boe) apre la scheda REGATA,
+  // dove si modifica o si cancella. Con uno strumento a tocco aperto (righello,
+  // rotta in modifica, scelta delle boe…) il tocco passa alla carta
+  const openRaceOnTap = (e) => {
+    const st = useAppStore.getState()
+    if (st.routeEditing || st.racePicking || st.markPicking || toolsRef.current.rulerOn || toolsRef.current.areaOn) return
+    L.DomEvent.stopPropagation(e)
+    st.setActiveDrawer('race')
+  }
+  const raceHit = (pts) => L.polyline(pts, { color: '#FFD54F', weight: 26, opacity: 0.01 }).on('click', openRaceOnTap)
+
   // === Percorso della regata: partenza, boe numerate e linea dalla barca ===
   // In modifica i punti si trascinano: le linee li seguono durante il gesto,
   // il percorso si salva quando si lascia il dito
@@ -1209,8 +1220,8 @@ export default function MapView({
       const bg = p.kind === 'start' ? '#69F0AE' : '#FFD54F'
       const ring = raceEditing || i === raceCourse.next ? '0 0 0 3px #fff,' : ''
       const marker = L.marker(ll(p), {
-        interactive: raceEditing,
         draggable: raceEditing,
+        bubblingMouseEvents: !raceEditing, // scegliendo le boe il tocco arriva alla carta
         zIndexOffset: 800,
         opacity: !raceEditing && i < raceCourse.next ? 0.5 : 1,
         icon: pinIcon(
@@ -1218,9 +1229,10 @@ export default function MapView({
           `<div style="width:30px;height:30px;border-radius:50%;background:${bg};border:2.5px solid #0a1620;color:#0a1620;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;box-shadow:${ring}0 2px 6px rgba(0,0,0,0.5)">${p.short}</div>`
         ),
       })
-      return raceEditing ? drag(marker, (course, q) => moveCoursePoint(course, i, q)) : marker
+      return raceEditing ? drag(marker, (course, q) => moveCoursePoint(course, i, q)) : marker.on('click', openRaceOnTap)
     })
-    const group = L.layerGroup([dashed, ...lines, ...ends, ...pins]).addTo(map)
+    const hit = !raceEditing && points.length > 1 ? [raceHit(points.map(ll))] : []
+    const group = L.layerGroup([...hit, dashed, ...lines, ...ends, ...pins]).addTo(map)
     return () => map.removeLayer(group)
   }, [raceCourse, raceEditing, mapReady])
 
@@ -1261,6 +1273,7 @@ export default function MapView({
     const pts = raceRoute.points.map((p) => [p.lat, p.lon])
     if (!racePreStart && geo.lat != null) pts[0] = [geo.lat, geo.lon]
     const group = L.layerGroup([
+      raceHit(pts),
       L.polyline(pts, { color: '#0a1620', weight: 7, opacity: 0.55, interactive: false }),
       L.polyline(pts, { color: '#FFD54F', weight: 4, opacity: 1, interactive: false }),
       ...raceRoute.turns.map((p) => L.circleMarker([p.lat, p.lon], { radius: 6, color: '#0a1620', weight: 2, fillColor: '#FFD54F', fillOpacity: 1, interactive: false })),
