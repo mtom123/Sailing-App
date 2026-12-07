@@ -11,6 +11,13 @@ import { haversine } from './geo.js'
  * coppia di prue che arriva prima alla boa: una sola prua quando si può
  * andare diritti, due mure quando bisogna bordeggiare. Si avanza sulla prima
  * e si ripete, così i salti di vento previsti spostano le virate.
+ *
+ * Bordeggiando (di bolina o in poppa con le strambate) il tempo è lo stesso
+ * qualunque sia l'ordine dei bordi, ma andare fino alla lay-line con un bordo
+ * solo porta decine di miglia di lato (Genova → Capo Corso con 7 nodi da
+ * nord: 35 miglia verso ovest prima di strambare) e un salto di vento lì
+ * costa caro. Si resta in un cono attorno alla linea diretta per la boa:
+ * arrivati al bordo del cono si cambiano le mure.
  */
 
 const HEADING_STEP = 2
@@ -21,6 +28,8 @@ const MIN_SPEED_KN = 0.3
 const SAME_LEG_DEG = 8 // prue così vicine sono lo stesso bordo
 const TINY_LEG_MS = 60000 // l'ultimo aggiustamento sulla boa non è un bordo
 const LIVE_WIND_MS = 30 * 60 * 1000 // il vento misurato vale per la prima mezz'ora
+const CONE = 0.2 // scarto massimo dalla linea diretta: un quinto della distanza dalla boa (~11°)
+const CONE_MIN_NM = 1
 const rad = Math.PI / 180
 
 // Velocità sul fondo (kn, x verso est, y verso nord) per ogni prua utile
@@ -68,6 +77,14 @@ export function solveRaceRoute({ from, mark, nowMs, startMs = nowMs, heading, gr
   let prev = heading
   let first = true
   const raw = []
+  // Linea diretta dalla partenza del tratto alla boa (miglia, x est, y nord, origine sulla boa)
+  const cos0 = Math.cos(mark.lat * rad)
+  const ax = (from.lon - mark.lon) * 60 * cos0
+  const ay = (from.lat - mark.lat) * 60
+  const aLen = Math.hypot(ax, ay) || 1
+  const ux = ax / aLen
+  const uy = ay / aLen
+  const offLine = (la, lo) => ux * ((la - mark.lat) * 60) - uy * ((lo - mark.lon) * 60 * cos0) // + a sinistra della linea
 
   for (let step = 0; step < MAX_STEPS; step++) {
     const distNm = haversine(lat, lon, mark.lat, mark.lon) / 1852
@@ -86,7 +103,11 @@ export function solveRaceRoute({ from, mark, nowMs, startMs = nowMs, heading, gr
     let leg = pair.t1 >= pair.t2 ? { v: pair.a, h: pair.t1 } : { v: pair.b, h: pair.t2 }
     if (Math.min(pair.t1, pair.t2) > pair.total * 0.03) {
       const aFirst = prev == null || headingGap(pair.a.h, prev) <= headingGap(pair.b.h, prev)
-      const useA = first && flip ? !aFirst : aFirst
+      let useA = first && flip ? !aFirst : aFirst
+      // Fuori dal cono e il bordo scelto allontana ancora: si cambiano le mure
+      const off = offLine(lat, lon)
+      const away = (v) => Math.sign(off) * (ux * v.y - uy * v.x) > 0
+      if (Math.abs(off) > Math.max(CONE_MIN_NM, CONE * distNm) && away(useA ? pair.a : pair.b)) useA = !useA
       leg = useA ? { v: pair.a, h: pair.t1 } : { v: pair.b, h: pair.t2 }
     }
     first = false

@@ -138,6 +138,8 @@ function boatMarkerEl(cog) {
   })
 }
 
+const IDEAL_COLOR = '#B388FF' // rotta ideale della regata (anche nella legenda della scheda)
+
 function waypointMarkerEl(index, active) {
   const color = active ? '#5EE6C8' : '#E8F0F5'
   return L.divIcon({
@@ -1165,7 +1167,10 @@ export default function MapView({
     if (!mapReady || !map || !points.length) return undefined
     const ll = (p) => [p.lat, p.lon]
     const startLine = points[0].line
-    const dashed = L.polyline(points.map(ll), { color: '#FFD54F', weight: 2, dashArray: '3 7', opacity: 0.7, interactive: false })
+    // Il percorso fisso tra le boe: giallo pieno, bordato, ben visibile. La
+    // rotta ideale (calcolata col vento) è un'altra cosa: viola tratteggiata
+    const courseShadow = L.polyline(points.map(ll), { color: '#0a1620', weight: 6, opacity: 0.5, interactive: false })
+    const dashed = L.polyline(points.map(ll), { color: '#FFD54F', weight: 3, opacity: 1, interactive: false })
     const lines = startLine
       ? [
           L.polyline(startLine.map(ll), { color: '#0a1620', weight: 7, opacity: 0.55, interactive: false }),
@@ -1179,6 +1184,7 @@ export default function MapView({
     const refresh = (dragged) => {
       const pts = coursePoints(draft)
       dashed.setLatLngs(pts.map(ll))
+      courseShadow.setLatLngs(pts.map(ll))
       if (startLine) {
         lines.forEach((l) => l.setLatLngs(pts[0].line.map(ll)))
         ends.forEach((m, i) => m !== dragged && m.setLatLng(ll(pts[0].line[i])))
@@ -1232,7 +1238,7 @@ export default function MapView({
       return raceEditing ? drag(marker, (course, q) => moveCoursePoint(course, i, q)) : marker.on('click', openRaceOnTap)
     })
     const hit = !raceEditing && points.length > 1 ? [raceHit(points.map(ll))] : []
-    const group = L.layerGroup([...hit, dashed, ...lines, ...ends, ...pins]).addTo(map)
+    const group = L.layerGroup([...hit, courseShadow, dashed, ...lines, ...ends, ...pins]).addTo(map)
     return () => map.removeLayer(group)
   }, [raceCourse, raceEditing, mapReady])
 
@@ -1266,7 +1272,8 @@ export default function MapView({
     else markersRef.current.raceLine = L.polyline(pts, { color: '#FFD54F', weight: 3, dashArray: '6 7', opacity: 0.95, interactive: false }).addTo(map)
   }, [raceTarget?.lat, raceTarget?.lon, racePreStart, geo.lat, geo.lon, mapReady])
 
-  // Rotta ideale: bordi pieni, con un pallino dove si vira
+  // Rotta ideale: viola tratteggiata, con un pallino dove si vira o si stramba
+  // (il giallo è del percorso fisso tra le boe)
   useEffect(() => {
     const map = mapRef.current
     if (!mapReady || !map || !raceRoute) return undefined
@@ -1274,9 +1281,9 @@ export default function MapView({
     if (!racePreStart && geo.lat != null) pts[0] = [geo.lat, geo.lon]
     const group = L.layerGroup([
       raceHit(pts),
-      L.polyline(pts, { color: '#0a1620', weight: 7, opacity: 0.55, interactive: false }),
-      L.polyline(pts, { color: '#FFD54F', weight: 4, opacity: 1, interactive: false }),
-      ...raceRoute.turns.map((p) => L.circleMarker([p.lat, p.lon], { radius: 6, color: '#0a1620', weight: 2, fillColor: '#FFD54F', fillOpacity: 1, interactive: false })),
+      L.polyline(pts, { color: '#0a1620', weight: 5, opacity: 0.4, interactive: false }),
+      L.polyline(pts, { color: IDEAL_COLOR, weight: 3, dashArray: '8 6', opacity: 1, interactive: false }),
+      ...raceRoute.turns.map((p) => L.circleMarker([p.lat, p.lon], { radius: 5, color: '#0a1620', weight: 2, fillColor: IDEAL_COLOR, fillOpacity: 1, interactive: false })),
     ]).addTo(map)
     return () => map.removeLayer(group)
   }, [raceRoute, racePreStart, geo.lat, geo.lon, mapReady])

@@ -44,7 +44,11 @@ function IdealRoute({ ideal, targets, fromStart }) {
   const [first, ...rest] = route.segments
   return (
     <div className="mt-1.5 border border-line bg-panel px-3 py-2">
-      <div className="label">Rotta ideale {fromStart ? 'dalla partenza a' : 'verso'} {targets[0]?.label}</div>
+      <div className="label flex items-center gap-1.5">
+        {/* Come sulla carta: viola tratteggiata (il giallo pieno è il percorso tra le boe) */}
+        <span className="inline-block w-5 flex-none border-t-[3px] border-dashed border-[#B388FF]" />
+        Rotta ideale {fromStart ? 'dalla partenza a' : 'verso'} {targets[0]?.label}
+      </div>
       <div className="text-[calc(14px*var(--fs))] font-bold text-paper tabular-nums">
         {fmtEta(first.totalMs)} · {fmtNm(first.distNm)} · {turnsText(first)}
       </div>
