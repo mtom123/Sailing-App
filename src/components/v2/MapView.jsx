@@ -1377,6 +1377,18 @@ export default function MapView({
             })
             .addTo(group)
         }
+      } else {
+        // Fuori modifica: un tocco sulla linea apre la modifica (spostare,
+        // aggiungere, togliere punti o cancellare). Con un altro strumento a
+        // tocco aperto il tocco passa alla carta
+        L.polyline(wps.map((w) => [w.lat, w.lon]), { color: '#5EE6C8', weight: 26, opacity: 0.01 })
+          .on('click', (e) => {
+            const st = useAppStore.getState()
+            if (st.racePicking || st.markPicking || toolsRef.current.rulerOn || toolsRef.current.areaOn) return
+            L.DomEvent.stopPropagation(e)
+            toggleRouteEditing()
+          })
+          .addTo(group)
       }
       // Leg labels (distance + bearing at midpoint)
       for (let i = 0; i < wps.length - 1; i++) {
@@ -1661,6 +1673,11 @@ export default function MapView({
   }, [userZones, tapTool, mapReady, removeUserZone, updateUserZone])
 
   toolsRef.current = { rulerOn, areaOn } // per il tap sulla carta (gestore creato una volta)
+  // CANCELLA nella barra della rotta: il primo tocco chiede conferma
+  const [confirmClear, setConfirmClear] = useState(false)
+  useEffect(() => {
+    if (!route.editing) setConfirmClear(false)
+  }, [route.editing])
   const toggleRuler = () => {
     if (!rulerOn) {
       setRouteEditing(false) // un solo strumento alla volta sui tap
@@ -2011,16 +2028,34 @@ export default function MapView({
       {/* Route editing banner */}
       {route.editing && (
         <div className="glass-strong absolute left-1/2 top-3 z-[950] flex -translate-x-1/2 items-center gap-3 rounded-lg px-4 py-2 slide-up">
-          <span className="text-xs font-semibold tracking-wider text-warn">
+          <span className="whitespace-nowrap text-xs font-semibold tracking-wider text-warn">
             {route.waypoints.length === 0
               ? 'TOCCA IL PUNTO DI PARTENZA'
               : route.waypoints.length === 1
                 ? 'TOCCA IL PUNTO DI ARRIVO'
                 : 'ROTTA · TAP SUL MARE'}
           </span>
-          <span className="text-xs font-semibold text-paper tabular">
+          <span className="whitespace-nowrap text-xs font-semibold text-paper tabular">
             {route.waypoints.length} WP · {route.totalNm.toFixed(1)} nm
           </span>
+          {route.waypoints.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!confirmClear) {
+                  setConfirmClear(true)
+                  return
+                }
+                setConfirmClear(false)
+                useAppStore.setState({ routeDraft: { name: '', waypoints: [] }, routeEditing: false, routeNavigating: false })
+              }}
+              className={`rounded-md border border-danger px-3 py-1.5 text-[calc(10px*var(--fs))] font-semibold tracking-widest touch ${
+                confirmClear ? 'bg-danger text-white' : 'bg-danger/10 text-danger'
+              }`}
+            >
+              {confirmClear ? 'SICURO? CANCELLA' : 'CANCELLA'}
+            </button>
+          )}
           <button
             type="button"
             onClick={finishRouteEditing}
