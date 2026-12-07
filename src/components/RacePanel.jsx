@@ -36,6 +36,22 @@ const turnsText = (seg) => {
 
 const fmtNm = (nm) => `${nm.toFixed(2).replace('.', ',')} nm`
 
+// Quanto si guadagna rispetto ad andare diritti e ad andare fino alla lay-line
+function vsOthers(seg) {
+  const alts = seg.alternatives || []
+  const best = (pred) => alts.filter(pred).sort((a, b) => a.totalMs - b.totalMs)[0]
+  const out = []
+  const straight = best((a) => a.turns === 0)
+  const layline = best((a) => a.cone === Infinity && a.turns > 0)
+  const diff = (a) => {
+    const min = Math.round((a.totalMs - seg.totalMs) / 60000)
+    return min >= 1 ? `+${min >= 60 ? `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')}` : `${min} min`}` : null
+  }
+  if (seg.turns.length && straight && diff(straight)) out.push(`diritti ${diff(straight)}`)
+  if (layline && layline.distNm - seg.distNm > 0.2 && diff(layline)) out.push(`lay-line ${diff(layline)}`)
+  return out.join(' · ')
+}
+
 function IdealRoute({ ideal, targets, fromStart }) {
   const { route, error, blocked } = ideal
   if (!route) {
@@ -52,6 +68,12 @@ function IdealRoute({ ideal, targets, fromStart }) {
       <div className="text-[calc(14px*var(--fs))] font-bold text-paper tabular-nums">
         {fmtEta(first.totalMs)} · {fmtNm(first.distNm)} · {turnsText(first)}
       </div>
+      {first.strategy && (
+        <div className="text-[calc(10px*var(--fs))] leading-snug text-fog">
+          {first.strategy}
+          {vsOthers(first) && ` · confronto: ${vsOthers(first)}`}
+        </div>
+      )}
       {first.legs.map((leg, i) => (
         <div key={i} className="flex items-baseline gap-2 border-t border-line py-1.5 first:mt-1">
           <span className="text-[calc(16px*var(--fs))] font-bold text-phos tabular-nums">{formatDeg(leg.heading)}°</span>
