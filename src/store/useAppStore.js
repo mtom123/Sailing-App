@@ -80,16 +80,18 @@ export const useAppStore = create(
       leftPanelOpen: false,
       // Le due schermate a sinistra si escludono: aprendone una si chiude l'altra
       setLeftPanelOpen: (leftPanelOpen) =>
-        set((s) => (leftPanelOpen ? { leftPanelOpen, astroOpen: false, windOpen: false, windMini: s.windMini || s.windOpen } : { leftPanelOpen })),
+        set((s) => (leftPanelOpen ? { leftPanelOpen, astroOpen: false, windOpen: false, windHudOn: s.windHudOn || s.windOpen } : { leftPanelOpen })),
       astroOpen: false,
       setAstroOpen: (astroOpen) =>
-        set((s) => (astroOpen ? { astroOpen, leftPanelOpen: false, windOpen: false, windMini: s.windMini || s.windOpen } : { astroOpen })),
+        set((s) => (astroOpen ? { astroOpen, leftPanelOpen: false, windOpen: false, windHudOn: s.windHudOn || s.windOpen } : { astroOpen })),
       // Strumento del vento (linguetta VENTO): uno solo dei pannelli a sinistra.
-      // Chiuso, resta in piccolo sotto SOG e COG (windMini) finché non si toglie
+      // In piccolo sotto SOG e COG (windHudOn) finché non si toglie con la ×;
+      // chiudere VENTO lo rimette
       windOpen: false,
-      setWindOpen: (windOpen) => set(windOpen ? { windOpen, leftPanelOpen: false, astroOpen: false } : { windOpen, windMini: true }),
-      windMini: false,
-      setWindMini: (windMini) => set({ windMini }),
+      setWindOpen: (windOpen) => set(windOpen ? { windOpen, leftPanelOpen: false, astroOpen: false } : { windOpen, windHudOn: true }),
+      // Acceso di serie (nome nuovo: uno stato salvato vecchio non lo spegne)
+      windHudOn: true,
+      setWindHudOn: (windHudOn) => set({ windHudOn }),
       activeDrawer: null, // null | 'route' | 'anchors' | 'log' | 'weather' | 'boat'
       setActiveDrawer: (activeDrawer) => set({ activeDrawer }),
       settingsOpen: false,
@@ -349,7 +351,7 @@ export const useAppStore = create(
         windAlarm: s.windAlarm,
         baroAlarm: s.baroAlarm,
         dayTheme: s.dayTheme,
-        windMini: s.windMini,
+        windHudOn: s.windHudOn,
         textScale: s.textScale,
         anchorRadius: s.anchorRadius,
         wetAuto: s.wetAuto,

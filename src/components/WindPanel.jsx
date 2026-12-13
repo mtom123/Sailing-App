@@ -71,30 +71,33 @@ function Dial({ awa, twa, compact = false, className = 'mx-auto block w-full max
 }
 
 /**
- * In piccolo sotto SOG e COG (linguetta VENTO chiusa): lancetta, AWS e TWS.
- * Il tocco riapre lo strumento intero, la × lo toglie.
+ * In piccolo a fianco di SOG e COG: lancetta, AWS, TWS e VMG in una colonna
+ * stretta. Il tocco riapre lo strumento intero, la × lo toglie.
  */
 export function MiniWind({ wind, onOpen, onHide }) {
   const w = wind
   return (
-    <div className="flex items-stretch gap-1.5 px-1.5 pb-1.5">
-      <button type="button" onClick={onOpen} title="Apri lo strumento del vento" className="flex min-w-0 flex-1 items-center gap-2 border border-line bg-panel px-1.5 py-1 text-left">
-        <Dial awa={w?.awa ?? null} twa={w?.twa ?? null} compact className="h-[calc(72px*var(--fs))] w-[calc(72px*var(--fs))] flex-none" />
-        <div className="min-w-0 flex-1">
-          <div className="label">AWS</div>
-          <div className="text-[calc(22px*var(--fs))] font-bold leading-none text-warn tabular-nums">
-            {w?.aws != null ? fmt1(w.aws) : '--'}
-            <span className="ml-1 text-[calc(10px*var(--fs))] font-normal text-fog">kn</span>
-          </div>
-          <div className="label mt-1">TWS</div>
-          <div className="text-[calc(22px*var(--fs))] font-bold leading-none text-paper tabular-nums">
-            {w?.tws != null ? fmt1(w.tws) : '--'}
-            <span className="ml-1 text-[calc(10px*var(--fs))] font-normal text-fog">kn</span>
+    <div className="glass relative flex w-[calc(96px*var(--fs))] flex-none flex-col rounded-lg p-1.5">
+      <button type="button" onClick={onOpen} title="Apri lo strumento del vento" className="flex flex-col items-center gap-1 text-center">
+        <Dial awa={w?.awa ?? null} twa={w?.twa ?? null} compact className="h-[calc(78px*var(--fs))] w-[calc(78px*var(--fs))]" />
+        <div className="w-full border border-line bg-panel px-1 py-0.5">
+          <div className="label leading-tight">AWS</div>
+          <div className="text-[calc(20px*var(--fs))] font-bold leading-none text-warn tabular-nums">{w?.aws != null ? fmt1(w.aws) : '--'}</div>
+        </div>
+        <div className="w-full border border-line bg-panel px-1 py-0.5">
+          <div className="label leading-tight">TWS</div>
+          <div className="text-[calc(20px*var(--fs))] font-bold leading-none text-paper tabular-nums">{w?.tws != null ? fmt1(w.tws) : '--'}</div>
+        </div>
+        {/* VMG verso il vento: ↑ risalendo, ↓ in poppa */}
+        <div className="w-full border border-line bg-panel px-1 py-0.5">
+          <div className="label leading-tight">VMG</div>
+          <div className="text-[calc(20px*var(--fs))] font-bold leading-none text-phos tabular-nums">
+            {w?.vmg != null ? `${w.vmg >= 0 ? '↑' : '↓'}${fmt1(Math.abs(w.vmg))}` : '--'}
           </div>
         </div>
       </button>
-      <button type="button" onClick={onHide} title="Togli il vento da qui" className="flex w-7 flex-none items-start justify-center pt-1 text-fog">
-        <X size={14} />
+      <button type="button" onClick={onHide} title="Togli il vento da qui" className="absolute right-0 top-0 flex h-6 w-6 items-center justify-center text-fog">
+        <X size={13} />
       </button>
     </div>
   )

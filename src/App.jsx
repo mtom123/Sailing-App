@@ -231,7 +231,7 @@ export default function App() {
     leftPanelOpen,
     astroOpen,
     windOpen,
-    windMini,
+    windHudOn,
     activeDrawer,
     setActiveDrawer,
     nightMode,
@@ -468,7 +468,7 @@ export default function App() {
   // punto dove si è (la meteo della carta se guarda la stessa zona, per non
   // chiedere due volte la stessa cosa a Open-Meteo) e la corsa dal GPS
   const sameArea = geo.lat != null && geo.lat.toFixed(1) === view.center.lat.toFixed(1) && geo.lon.toFixed(1) === view.center.lon.toFixed(1)
-  const windOn = windOpen || windMini // aperto, o in piccolo sotto SOG e COG
+  const windOn = windOpen || windHudOn // aperto, o in piccolo sotto SOG e COG
   const askBoatWeather = windOn && boatWind?.twd == null && geo.lat != null && !sameArea
   const boatWeatherOwn = useOpenMeteo(askBoatWeather ? geo.lat : null, askBoatWeather ? geo.lon : null)
   const boatWeather = sameArea ? weather : boatWeatherOwn
@@ -685,7 +685,7 @@ export default function App() {
             route={route}
             parks={parks}
             trackSegments={track.current?.segments || []}
-            windHud={windMini && !windOpen ? windShown : undefined}
+            windHud={windHudOn && !windOpen ? windShown : undefined}
             trackRec={track.current && track.stats ? { paused: track.status !== 'recording', distanceNm: track.stats.distanceNm } : null}
             onTrackStart={gpsOk && track.status === 'idle' ? track.start : null}
             offlineDl={offline.status === 'running' && offline.progress?.total ? Math.round((100 * offline.progress.done) / offline.progress.total) : null}
