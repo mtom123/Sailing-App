@@ -25,8 +25,11 @@ function arc(from, to, r) {
   return `M${x1.toFixed(1)},${y1.toFixed(1)} A${r},${r} 0 0 1 ${x2.toFixed(1)},${y2.toFixed(1)}`
 }
 
-// compact: in piccolo sotto SOG e COG, senza numeri e con tacche più spesse
-function Dial({ awa, twa, compact = false, className = 'mx-auto block w-full max-w-[340px]' }) {
+// compact: in piccolo a fianco di SOG e COG, senza numeri e con tacche più spesse.
+// Barca ferma (niente rotta, niente angoli): nord in alto e lancetta azzurra
+// verso dove viene il vento reale (twd), invece del quadrante vuoto
+function Dial({ awa, twa, twd = null, compact = false, className = 'mx-auto block w-full max-w-[340px]' }) {
+  const northUp = awa == null && twd != null
   const ticks = []
   for (let a = 0; a < 360; a += compact ? 30 : 10) {
     const big = a % 30 === 0
@@ -34,14 +37,23 @@ function Dial({ awa, twa, compact = false, className = 'mx-auto block w-full max
     const [x2, y2] = pt(a, R)
     ticks.push(<line key={a} x1={x1} y1={y1} x2={x2} y2={y2} stroke="currentColor" strokeWidth={compact ? 6 : big ? 2.5 : 1.2} />)
   }
-  const labels = compact ? [] : [30, 60, 90, 120, 150].flatMap((a) => [a, -a])
+  const labels = northUp ? [] : compact ? [] : [30, 60, 90, 120, 150].flatMap((a) => [a, -a])
+  const compass = northUp ? (compact ? [[0, 'N']] : [[0, 'N'], [90, 'E'], [180, 'S'], [270, 'W']]) : []
   return (
     <svg viewBox="0 0 260 260" className={`${className} text-fog`}>
       <circle cx={C} cy={C} r={R + 6} fill="#0b0f14" stroke="currentColor" strokeOpacity="0.5" strokeWidth="2" />
       {/* Settori di bolina: 20–60° a sinistra (rosso) e a dritta (verde) */}
-      <path d={arc(-60, -20, R - 4)} fill="none" stroke={PORT} strokeWidth={compact ? 16 : 8} />
-      <path d={arc(20, 60, R - 4)} fill="none" stroke={STBD} strokeWidth={compact ? 16 : 8} />
+      {!northUp && <path d={arc(-60, -20, R - 4)} fill="none" stroke={PORT} strokeWidth={compact ? 16 : 8} />}
+      {!northUp && <path d={arc(20, 60, R - 4)} fill="none" stroke={STBD} strokeWidth={compact ? 16 : 8} />}
       {ticks}
+      {compass.map(([a, t]) => {
+        const [x, y] = pt(a, R - (compact ? 40 : 30))
+        return (
+          <text key={t} x={x} y={y + (compact ? 12 : 6)} textAnchor="middle" fontSize={compact ? 36 : 17} fontWeight="700" fill={t === 'N' ? '#FF5252' : '#C9D1D9'}>
+            {t}
+          </text>
+        )
+      })}
       {labels.map((a) => {
         const [x, y] = pt(a, R - 28)
         return (
@@ -51,7 +63,7 @@ function Dial({ awa, twa, compact = false, className = 'mx-auto block w-full max
         )
       })}
       {/* Barca al centro, prua in alto */}
-      <path d={`M${C},${C - 26} C${C + 12},${C - 10} ${C + 11},${C + 14} ${C + 7},${C + 22} L${C - 7},${C + 22} C${C - 11},${C + 14} ${C - 12},${C - 10} ${C},${C - 26} Z`} fill="none" stroke="#C9D1D9" strokeWidth="1.6" />
+      {!northUp && <path d={`M${C},${C - 26} C${C + 12},${C - 10} ${C + 11},${C + 14} ${C + 7},${C + 22} L${C - 7},${C + 22} C${C - 11},${C + 14} ${C - 12},${C - 10} ${C},${C - 26} Z`} fill="none" stroke="#C9D1D9" strokeWidth="1.6" />}
       {/* Vento reale: tacca azzurra sul bordo */}
       {twa != null && (
         <g transform={`rotate(${twa} ${C} ${C})`}>
@@ -63,6 +75,13 @@ function Dial({ awa, twa, compact = false, className = 'mx-auto block w-full max
         <g transform={`rotate(${awa} ${C} ${C})`}>
           <line x1={C} y1={C + 18} x2={C} y2={C - R + 18} stroke="#F2F2F2" strokeWidth={compact ? 9 : 4} strokeLinecap="round" />
           <path d={compact ? `M${C},${C - R + 2} l-18,30 l36,0 Z` : `M${C},${C - R + 4} l-9,18 l18,0 Z`} fill="#F2F2F2" />
+        </g>
+      )}
+      {/* Ferma: la lancetta azzurra dice da dove viene il vento reale */}
+      {northUp && (
+        <g transform={`rotate(${twd} ${C} ${C})`}>
+          <line x1={C} y1={C + 18} x2={C} y2={C - R + 18} stroke={TRUE_C} strokeWidth={compact ? 9 : 4} strokeLinecap="round" />
+          <path d={compact ? `M${C},${C - R + 2} l-18,30 l36,0 Z` : `M${C},${C - R + 4} l-9,18 l18,0 Z`} fill={TRUE_C} />
         </g>
       )}
       <circle cx={C} cy={C} r={compact ? 12 : 6} fill="#F2F2F2" stroke="#0b0f14" strokeWidth="2" />
@@ -79,7 +98,7 @@ export function MiniWind({ wind, onOpen, onHide }) {
   return (
     <div className="glass relative flex w-[calc(96px*var(--fs))] flex-none flex-col rounded-lg p-1.5">
       <button type="button" onClick={onOpen} title="Apri lo strumento del vento" className="flex flex-col items-center gap-1 text-center">
-        <Dial awa={w?.awa ?? null} twa={w?.twa ?? null} compact className="h-[calc(78px*var(--fs))] w-[calc(78px*var(--fs))]" />
+        <Dial awa={w?.awa ?? null} twa={w?.twa ?? null} twd={w?.twd ?? null} compact className="h-[calc(78px*var(--fs))] w-[calc(78px*var(--fs))]" />
         <div className="w-full border border-line bg-panel px-1 py-0.5">
           <div className="label leading-tight">AWS</div>
           <div className="text-[calc(20px*var(--fs))] font-bold leading-none text-warn tabular-nums">{w?.aws != null ? fmt1(w.aws) : '--'}</div>
@@ -134,10 +153,11 @@ export default function WindPanel({ wind, gust, sourceText }) {
           <div className="p-2 text-[calc(11px*var(--fs))] text-fog">Vento non disponibile: serve la posizione GPS e la previsione (o la centralina).</div>
         ) : (
           <>
-            <Dial awa={w.awa} twa={w.twa} />
+            <Dial awa={w.awa} twa={w.twa} twd={w.twd} />
             {!w.moving && (
               <div className="px-1 text-center text-[calc(10px*var(--fs))] text-fog">
-                Barca ferma: senza rotta non ci sono angoli. La lancetta parte da 0,8 nodi.
+                Barca ferma: senza rotta non ci sono angoli rispetto alla prua. Il quadrante è col nord in alto e la lancetta azzurra
+                dice da dove viene il vento reale; da 0,8 nodi torna la lancetta del vento apparente.
               </div>
             )}
             <div className="grid grid-cols-2 gap-1.5">
