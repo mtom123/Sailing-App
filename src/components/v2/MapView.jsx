@@ -2398,7 +2398,7 @@ function LayerPopover({ onClose, onDownloadArea }) {
 function FloatingHUD({ geo, windHud, onWindOpen, onWindHide }) {
   if (geo.lat == null) return null
   return (
-    <div className="mb-1.5 flex items-start gap-1.5">
+    <div className="mb-1.5 flex items-stretch gap-1.5">
       <div className="glass w-[calc(280px*var(--fs))] max-w-[45vw] rounded-lg pt-0.5">
         <div className="flex gap-1.5 p-1.5">
           <BigValue label="SOG" value={geo.sog != null ? geo.sog.toFixed(1) : '--'} unit="kn" />
