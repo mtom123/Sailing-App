@@ -1,3 +1,4 @@
+import { X } from 'lucide-react'
 import { cardinal, formatDeg } from '../lib/geo.js'
 
 /*
@@ -24,21 +25,22 @@ function arc(from, to, r) {
   return `M${x1.toFixed(1)},${y1.toFixed(1)} A${r},${r} 0 0 1 ${x2.toFixed(1)},${y2.toFixed(1)}`
 }
 
-function Dial({ awa, twa }) {
+// compact: in piccolo sotto SOG e COG, senza numeri e con tacche più spesse
+function Dial({ awa, twa, compact = false, className = 'mx-auto block w-full max-w-[340px]' }) {
   const ticks = []
-  for (let a = 0; a < 360; a += 10) {
+  for (let a = 0; a < 360; a += compact ? 30 : 10) {
     const big = a % 30 === 0
-    const [x1, y1] = pt(a, R - (big ? 14 : 7))
+    const [x1, y1] = pt(a, R - (big ? (compact ? 18 : 14) : 7))
     const [x2, y2] = pt(a, R)
-    ticks.push(<line key={a} x1={x1} y1={y1} x2={x2} y2={y2} stroke="currentColor" strokeWidth={big ? 2.5 : 1.2} />)
+    ticks.push(<line key={a} x1={x1} y1={y1} x2={x2} y2={y2} stroke="currentColor" strokeWidth={compact ? 6 : big ? 2.5 : 1.2} />)
   }
-  const labels = [30, 60, 90, 120, 150].flatMap((a) => [a, -a])
+  const labels = compact ? [] : [30, 60, 90, 120, 150].flatMap((a) => [a, -a])
   return (
-    <svg viewBox="0 0 260 260" className="mx-auto block w-full max-w-[340px] text-fog">
+    <svg viewBox="0 0 260 260" className={`${className} text-fog`}>
       <circle cx={C} cy={C} r={R + 6} fill="#0b0f14" stroke="currentColor" strokeOpacity="0.5" strokeWidth="2" />
       {/* Settori di bolina: 20–60° a sinistra (rosso) e a dritta (verde) */}
-      <path d={arc(-60, -20, R - 4)} fill="none" stroke={PORT} strokeWidth="8" />
-      <path d={arc(20, 60, R - 4)} fill="none" stroke={STBD} strokeWidth="8" />
+      <path d={arc(-60, -20, R - 4)} fill="none" stroke={PORT} strokeWidth={compact ? 16 : 8} />
+      <path d={arc(20, 60, R - 4)} fill="none" stroke={STBD} strokeWidth={compact ? 16 : 8} />
       {ticks}
       {labels.map((a) => {
         const [x, y] = pt(a, R - 28)
@@ -59,12 +61,42 @@ function Dial({ awa, twa }) {
       {/* Vento apparente: la lancetta */}
       {awa != null && (
         <g transform={`rotate(${awa} ${C} ${C})`}>
-          <line x1={C} y1={C + 18} x2={C} y2={C - R + 18} stroke="#F2F2F2" strokeWidth="4" strokeLinecap="round" />
-          <path d={`M${C},${C - R + 4} l-9,18 l18,0 Z`} fill="#F2F2F2" />
+          <line x1={C} y1={C + 18} x2={C} y2={C - R + 18} stroke="#F2F2F2" strokeWidth={compact ? 9 : 4} strokeLinecap="round" />
+          <path d={compact ? `M${C},${C - R + 2} l-18,30 l36,0 Z` : `M${C},${C - R + 4} l-9,18 l18,0 Z`} fill="#F2F2F2" />
         </g>
       )}
-      <circle cx={C} cy={C} r="6" fill="#F2F2F2" stroke="#0b0f14" strokeWidth="2" />
+      <circle cx={C} cy={C} r={compact ? 12 : 6} fill="#F2F2F2" stroke="#0b0f14" strokeWidth="2" />
     </svg>
+  )
+}
+
+/**
+ * In piccolo sotto SOG e COG (linguetta VENTO chiusa): lancetta, AWS e TWS.
+ * Il tocco riapre lo strumento intero, la × lo toglie.
+ */
+export function MiniWind({ wind, onOpen, onHide }) {
+  const w = wind
+  return (
+    <div className="flex items-stretch gap-1.5 px-1.5 pb-1.5">
+      <button type="button" onClick={onOpen} title="Apri lo strumento del vento" className="flex min-w-0 flex-1 items-center gap-2 border border-line bg-panel px-1.5 py-1 text-left">
+        <Dial awa={w?.awa ?? null} twa={w?.twa ?? null} compact className="h-[calc(72px*var(--fs))] w-[calc(72px*var(--fs))] flex-none" />
+        <div className="min-w-0 flex-1">
+          <div className="label">AWS</div>
+          <div className="text-[calc(22px*var(--fs))] font-bold leading-none text-warn tabular-nums">
+            {w?.aws != null ? fmt1(w.aws) : '--'}
+            <span className="ml-1 text-[calc(10px*var(--fs))] font-normal text-fog">kn</span>
+          </div>
+          <div className="label mt-1">TWS</div>
+          <div className="text-[calc(22px*var(--fs))] font-bold leading-none text-paper tabular-nums">
+            {w?.tws != null ? fmt1(w.tws) : '--'}
+            <span className="ml-1 text-[calc(10px*var(--fs))] font-normal text-fog">kn</span>
+          </div>
+        </div>
+      </button>
+      <button type="button" onClick={onHide} title="Togli il vento da qui" className="flex w-7 flex-none items-start justify-center pt-1 text-fog">
+        <X size={14} />
+      </button>
+    </div>
   )
 }
 

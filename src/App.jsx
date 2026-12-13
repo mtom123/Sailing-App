@@ -231,6 +231,7 @@ export default function App() {
     leftPanelOpen,
     astroOpen,
     windOpen,
+    windMini,
     activeDrawer,
     setActiveDrawer,
     nightMode,
@@ -467,18 +468,19 @@ export default function App() {
   // punto dove si è (la meteo della carta se guarda la stessa zona, per non
   // chiedere due volte la stessa cosa a Open-Meteo) e la corsa dal GPS
   const sameArea = geo.lat != null && geo.lat.toFixed(1) === view.center.lat.toFixed(1) && geo.lon.toFixed(1) === view.center.lon.toFixed(1)
-  const askBoatWeather = windOpen && boatWind?.twd == null && geo.lat != null && !sameArea
+  const windOn = windOpen || windMini // aperto, o in piccolo sotto SOG e COG
+  const askBoatWeather = windOn && boatWind?.twd == null && geo.lat != null && !sameArea
   const boatWeatherOwn = useOpenMeteo(askBoatWeather ? geo.lat : null, askBoatWeather ? geo.lon : null)
   const boatWeather = sameArea ? weather : boatWeatherOwn
   const windShown = useMemo(() => {
-    if (!windOpen) return null
+    if (!windOn) return null
     const skApparent = Number.isFinite(sk.data.awa) && Number.isFinite(sk.data.aws) ? { awa: sk.data.awa, aws: sk.data.aws } : null
     const base = { sog: geo.sog, cog: geo.cog, heading: sk.data.hdg ?? sk.data.hdgMag, polarKey: boat.polarProfile }
     if (boatWind?.twd != null) return windOnBoard({ ...base, tws: boatWind.tws, twd: boatWind.twd, skApparent, measured: true })
     const fw = boatWeather.wind
     return fw && geo.lat != null ? windOnBoard({ ...base, tws: fw.speed, twd: fw.dir }) : null
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [windOpen, boatWind?.tws, boatWind?.twd, sk.data.awa, sk.data.aws, sk.data.hdg, sk.data.hdgMag, geo.sog, geo.cog, geo.lat, boatWeather.wind, boat.polarProfile])
+  }, [windOn, boatWind?.tws, boatWind?.twd, sk.data.awa, sk.data.aws, sk.data.hdg, sk.data.hdgMag, geo.sog, geo.cog, geo.lat, boatWeather.wind, boat.polarProfile])
   const windSource = boatWind?.twd != null ? 'centralina' : 'previsione + GPS'
   useEffect(() => {
     if (geo.lat == null) return
@@ -683,6 +685,7 @@ export default function App() {
             route={route}
             parks={parks}
             trackSegments={track.current?.segments || []}
+            windHud={windMini && !windOpen ? windShown : undefined}
             trackRec={track.current && track.stats ? { paused: track.status !== 'recording', distanceNm: track.stats.distanceNm } : null}
             onTrackStart={gpsOk && track.status === 'idle' ? track.start : null}
             offlineDl={offline.status === 'running' && offline.progress?.total ? Math.round((100 * offline.progress.done) / offline.progress.total) : null}

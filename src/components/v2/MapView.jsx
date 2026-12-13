@@ -30,6 +30,7 @@ import { LiguriaHabitatLayer, LiguriaPosidoniaOverview } from '../../lib/liguria
 const ISOBATH_VECTOR_MIN_ZOOM = 13
 import ConnectivityIndicator from './ConnectivityIndicator.jsx'
 import { BigValue, Position } from '../InstrumentPanel.jsx'
+import { MiniWind } from '../WindPanel.jsx'
 import MapContextMenu from './MapContextMenu.jsx'
 import DepthHover, { formatDepth } from './DepthHover.jsx'
 import { depthHere } from '../../lib/depthHere.js'
@@ -294,6 +295,7 @@ export default function MapView({
   trackSegments = [],
   trackRec = null, // { paused, distanceNm } mentre si registra
   onTrackStart = null, // fa partire la traccia (null: senza GPS o già partita)
+  windHud, // vento in piccolo sotto SOG e COG (undefined: non si mostra)
   offlineDl = null, // % della carta offline in scaricamento
   depthLive = null, // { depth, shallow } dall'ecoscandaglio (Signal K)
   shownTracks = [],
@@ -1848,7 +1850,14 @@ export default function MapView({
       {/* In alto a sinistra: col pannello strumenti chiuso SOG/COG e posizione
           (come nel pannello), poi stato della rete, REC e carta offline */}
       <div className="absolute left-3 top-3 z-[900] flex flex-col items-start fade-in">
-        {!leftPanelOpen && <FloatingHUD geo={geo} />}
+        {!leftPanelOpen && (
+          <FloatingHUD
+            geo={geo}
+            windHud={windHud}
+            onWindOpen={() => setWindOpen(true)}
+            onWindHide={() => useAppStore.getState().setWindMini(false)}
+          />
+        )}
         <ConnectivityIndicator
           gribAvailable={!!currentField}
           weatherAvailable={true}
@@ -2385,8 +2394,8 @@ function LayerPopover({ onClose, onDownloadArea }) {
 }
 
 // Gli stessi riquadri del pannello strumenti: SOG e COG grandi, posizione
-// con COPIA
-function FloatingHUD({ geo }) {
+// con COPIA e, con la linguetta VENTO chiusa, il vento in piccolo
+function FloatingHUD({ geo, windHud, onWindOpen, onWindHide }) {
   if (geo.lat == null) return null
   return (
     <div className="glass mb-1.5 w-[calc(280px*var(--fs))] max-w-[45vw] rounded-lg pt-0.5">
@@ -2395,6 +2404,7 @@ function FloatingHUD({ geo }) {
         <BigValue label="COG" value={geo.cog != null ? formatDeg(geo.cog) : '---'} unit="°" />
       </div>
       <Position geo={geo} gpsOk={!geo.error} />
+      {windHud !== undefined && <MiniWind wind={windHud} onOpen={onWindOpen} onHide={onWindHide} />}
     </div>
   )
 }
