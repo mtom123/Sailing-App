@@ -342,6 +342,8 @@ export default function MapView({
     setLeftPanelOpen,
     astroOpen,
     setAstroOpen,
+    windOpen,
+    setWindOpen,
     activeDrawer,
     setActiveDrawer,
     setSettingsOpen,
@@ -2019,11 +2021,12 @@ export default function MapView({
         )}
       </div>
 
-      {/* Linguette a sinistra: meteo e, sotto, sole e luna. Aperta, la linguetta chiude */}
+      {/* Linguette a sinistra: meteo, sole e luna, vento. Aperta, la linguetta chiude */}
       <div className="absolute left-0 top-1/2 z-[950] flex -translate-y-1/2 flex-col gap-2">
         {[
           { key: 'meteo', label: 'METEO', open: leftPanelOpen, toggle: () => setLeftPanelOpen(!leftPanelOpen), title: 'il meteo' },
           { key: 'astro', label: 'SOLE · LUNA', open: astroOpen, toggle: () => setAstroOpen(!astroOpen), title: 'sole e luna' },
+          { key: 'wind', label: 'VENTO', open: windOpen, toggle: () => setWindOpen(!windOpen), title: 'lo strumento del vento' },
         ].map((t) => (
           <button
             key={t.key}

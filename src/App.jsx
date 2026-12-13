@@ -3,6 +3,8 @@ import MapView from './components/v2/MapView.jsx'
 import RoutePanel from './components/v2/RoutePanel.jsx'
 import WeatherTimeline from './components/v2/WeatherTimeline.jsx'
 import AstroPanel from './components/AstroPanel.jsx'
+import WindPanel from './components/WindPanel.jsx'
+import { windOnBoard } from './lib/windCalc.js'
 import ConnectivityIndicator from './components/v2/ConnectivityIndicator.jsx'
 import InstrumentPanel from './components/InstrumentPanel.jsx'
 import WetMode from './components/WetMode.jsx'
@@ -228,6 +230,7 @@ export default function App() {
     view,
     leftPanelOpen,
     astroOpen,
+    windOpen,
     activeDrawer,
     setActiveDrawer,
     nightMode,
@@ -460,6 +463,23 @@ export default function App() {
   const boatWind = trueWind(sk.data)
   const liveWindSpeed = boatWind?.twd != null ? Math.round(boatWind.tws) : null
   const liveWindDir = boatWind?.twd != null ? Math.round(boatWind.twd) : null
+  // Strumento del vento: la centralina se c'è, altrimenti la previsione nel
+  // punto dove si è (la meteo della carta se guarda la stessa zona, per non
+  // chiedere due volte la stessa cosa a Open-Meteo) e la corsa dal GPS
+  const sameArea = geo.lat != null && geo.lat.toFixed(1) === view.center.lat.toFixed(1) && geo.lon.toFixed(1) === view.center.lon.toFixed(1)
+  const askBoatWeather = windOpen && boatWind?.twd == null && geo.lat != null && !sameArea
+  const boatWeatherOwn = useOpenMeteo(askBoatWeather ? geo.lat : null, askBoatWeather ? geo.lon : null)
+  const boatWeather = sameArea ? weather : boatWeatherOwn
+  const windShown = useMemo(() => {
+    if (!windOpen) return null
+    const skApparent = Number.isFinite(sk.data.awa) && Number.isFinite(sk.data.aws) ? { awa: sk.data.awa, aws: sk.data.aws } : null
+    const base = { sog: geo.sog, cog: geo.cog, heading: sk.data.hdg ?? sk.data.hdgMag, polarKey: boat.polarProfile }
+    if (boatWind?.twd != null) return windOnBoard({ ...base, tws: boatWind.tws, twd: boatWind.twd, skApparent, measured: true })
+    const fw = boatWeather.wind
+    return fw && geo.lat != null ? windOnBoard({ ...base, tws: fw.speed, twd: fw.dir }) : null
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [windOpen, boatWind?.tws, boatWind?.twd, sk.data.awa, sk.data.aws, sk.data.hdg, sk.data.hdgMag, geo.sog, geo.cog, geo.lat, boatWeather.wind, boat.polarProfile])
+  const windSource = boatWind?.twd != null ? 'centralina' : 'previsione + GPS'
   useEffect(() => {
     if (geo.lat == null) return
     const course = advanceCourse(raceCourse, geo)
@@ -632,6 +652,12 @@ export default function App() {
       {leftPanelOpen && (
         <div className="h-full w-[calc(280px*var(--fs))] min-w-[200px] max-w-[45%] flex-none" style={{ minHeight: 0 }}>
           <InstrumentPanel geo={geo} weather={weather} boatData={sk.data} depthLive={depthLive} baro={baro} />
+        </div>
+      )}
+      {/* LEFT panel (strumento del vento) */}
+      {windOpen && !leftPanelOpen && !astroOpen && (
+        <div className="h-full w-[calc(300px*var(--fs))] min-w-[220px] max-w-[45%] flex-none" style={{ minHeight: 0 }}>
+          <WindPanel wind={windShown} gust={boatWind?.twd != null ? null : boatWeather.wind?.gust ?? null} sourceText={windSource} />
         </div>
       )}
       {/* LEFT panel (sole e luna) */}

@@ -79,9 +79,12 @@ export const useAppStore = create(
       // All'avvio solo la carta: meteo e sole e luna si aprono dalle linguette
       leftPanelOpen: false,
       // Le due schermate a sinistra si escludono: aprendone una si chiude l'altra
-      setLeftPanelOpen: (leftPanelOpen) => set(leftPanelOpen ? { leftPanelOpen, astroOpen: false } : { leftPanelOpen }),
+      setLeftPanelOpen: (leftPanelOpen) => set(leftPanelOpen ? { leftPanelOpen, astroOpen: false, windOpen: false } : { leftPanelOpen }),
       astroOpen: false,
-      setAstroOpen: (astroOpen) => set(astroOpen ? { astroOpen, leftPanelOpen: false } : { astroOpen }),
+      setAstroOpen: (astroOpen) => set(astroOpen ? { astroOpen, leftPanelOpen: false, windOpen: false } : { astroOpen }),
+      // Strumento del vento (linguetta VENTO): uno solo dei pannelli a sinistra
+      windOpen: false,
+      setWindOpen: (windOpen) => set(windOpen ? { windOpen, leftPanelOpen: false, astroOpen: false } : { windOpen }),
       activeDrawer: null, // null | 'route' | 'anchors' | 'log' | 'weather' | 'boat'
       setActiveDrawer: (activeDrawer) => set({ activeDrawer }),
       settingsOpen: false,
