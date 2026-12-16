@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Navigation2, MapPin, Anchor, X, Ship, BarChart3, Bookmark, Fish } from 'lucide-react'
 import { haversine, bearing, formatDeg, metersToNm, cardinal } from '../../lib/geo.js'
 import { depthHere } from '../../lib/depthHere.js'
+import { seaTempAt, seaTempSeries } from '../../lib/seaTemp.js'
 import { bandAt, bandText } from '../../lib/coastBand.js'
 import { isMilitary, ordinancesNear } from '../../lib/ordinances.js'
 import { useAppStore } from '../../store/useAppStore.js'
@@ -129,6 +130,19 @@ export default function MapContextMenu({
       alive = false
     }
   }, [menu])
+
+  // Temperatura del mare: undefined = in arrivo, null = non scaricata
+  const [sea, setSea] = useState(undefined)
+  useEffect(() => {
+    if (!menu) return undefined
+    let alive = true
+    setSea(undefined)
+    seaTempSeries(menu.lat, menu.lon).then((s) => alive && setSea(s))
+    return () => {
+      alive = false
+    }
+  }, [menu])
+  const seaTemp = sea ? seaTempAt(sea, Date.now() + timeOffset * 3600000) : null
 
   // Ordinanze recenti delle Capitanerie qui vicino
   useEffect(() => {
@@ -364,6 +378,25 @@ export default function MapContextMenu({
               '— (terra o nessun dato)'
             )}
           </div>
+          {/* A terra (nessun fondale) la riga non serve */}
+          {depth !== null && (
+            <div className="mt-1 text-[calc(10px*var(--fs))] text-fog">
+              Temperatura mare{' '}
+              {sea === undefined ? (
+                '…'
+              ) : seaTemp != null ? (
+                <>
+                  <span className="font-mono text-xs font-semibold text-paper">{oneDecimal(seaTemp)} °C</span>
+                  {/* Le maglie del modello sono di vari km: si dice solo se il dato è lontano davvero */}
+                  {sea.km >= 10 && ` (a ${Math.round(sea.km)} km)`}
+                </>
+              ) : sea === null ? (
+                '— (serve la rete)'
+              ) : (
+                '— (nessun dato qui)'
+              )}
+            </div>
+          )}
           {forecast?.old && <div className="mt-1 text-[calc(10px*var(--fs))] text-warn">Previsione scaduta: niente meteo qui</div>}
           {forecast?.none && <div className="mt-1 text-[calc(10px*var(--fs))] text-fog">Vento e onda: previsioni non ancora scaricate per questa zona</div>}
           {forecast && !forecast.old && !forecast.none && (
