@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { CHART_PAD_L, CHART_PAD_R, CHART_W, chartWindow } from '../lib/chartTime.js'
-import { tideExtremes, waterLevel } from '../lib/tide.js'
+import { cmText, tideExtremes, tidePressures, tideTrend, waterLevel } from '../lib/tide.js'
 import ChartNow from './ChartNow.jsx'
 
 /*
@@ -22,10 +22,7 @@ const H = 92 + PAD_T + PAD_B
 const MIN_HALF_CM = 20 // pochi centimetri non devono sembrare una marea
 const DAY = 86400000
 
-const cm = (v) => {
-  const r = Math.round(v)
-  return `${r > 0 ? '+' : r < 0 ? '−' : ''}${Math.abs(r)}`
-}
+const cm = cmText
 const hhmm = (ms) => new Date(ms).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })
 // "14:00", "domani 06:10", "ven 06:10"
 const when = (ms, now) => {
@@ -49,9 +46,7 @@ export default function TideChart({ tide, hourly, baro, hoverMs = null, onHover 
   const data = useMemo(() => {
     if (!port) return null
     const win = chartWindow()
-    // La pressione dove guarda la carta; se manca, quella del barografo
-    const here = (hourly || []).filter((h) => h.pressure != null).map((h) => ({ t: new Date(h.t).getTime(), v: h.pressure }))
-    const pressures = here.length > 1 ? here : (model || []).map((x) => ({ t: x.t, v: x.p }))
+    const pressures = tidePressures(hourly, { model })
     const { points, kind } = waterLevel(port, win.t0, win.t1, { levels, pressures })
     if (points.length < 2) return null
     const half = Math.ceil(Math.max(MIN_HALF_CM, ...points.map((p) => Math.abs(p.v))) / 10) * 10
@@ -70,8 +65,7 @@ export default function TideChart({ tide, hourly, baro, hoverMs = null, onHover 
   const showMs = hoverMs ?? now
   const shown = near(showMs)
   const later = near(showMs + 30 * 60000)
-  const slope = later.v - shown.v
-  const trend = Math.abs(slope) < 0.5 ? 'ferma' : slope > 0 ? 'in salita' : 'in discesa'
+  const trend = tideTrend(later.v - shown.v)
   const line = points.map((p, i) => `${i ? 'L' : 'M'}${sx(p.t).toFixed(1)},${sy(p.v).toFixed(1)}`).join('')
   const area = `${line} L${sx(points[points.length - 1].t).toFixed(1)},${sy(0)} L${sx(points[0].t).toFixed(1)},${sy(0)} Z`
 

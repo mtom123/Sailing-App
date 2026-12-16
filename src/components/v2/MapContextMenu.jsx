@@ -4,6 +4,8 @@ import { haversine, bearing, formatDeg, metersToNm, cardinal } from '../../lib/g
 import { depthHere } from '../../lib/depthHere.js'
 import { seaTempAt, seaTempSeries } from '../../lib/seaTemp.js'
 import { seaTempSat } from '../../lib/seaTempSat.js'
+import { cmText, tideAt, tidePressures } from '../../lib/tide.js'
+import useTide from '../../hooks/useTide.js'
 import { bandAt, bandText } from '../../lib/coastBand.js'
 import { isMilitary, ordinancesNear } from '../../lib/ordinances.js'
 import { useAppStore } from '../../store/useAppStore.js'
@@ -36,6 +38,7 @@ const compass = (deg) => {
 const NEAR_MAX_KM = 30
 // La temperatura del mare cambia piano: fino a qui basta la griglia già scaricata
 const SEA_GRID_KM = 10
+const TIDE_INLAND_KM = 15
 const SEA_RETRY_MS = [4000, 10000]
 // Il satellite dice l'ultimo giorno: col cursore più avanti vale la previsione
 const SEA_SAT_MAX_H = 24
@@ -112,6 +115,8 @@ export default function MapContextMenu({
   boatPosition,
   grib = null,
   currentField = null,
+  hourly = null,
+  baro = null,
 }) {
   const [menu, setMenu] = useState(null) // { lat, lon, x, y }
   const [depth, setDepth] = useState(undefined) // undefined = in arrivo, null = terra / nessun dato
@@ -182,6 +187,13 @@ export default function MapContextMenu({
   const seaTemp = satOk ? sat.c : satWait ? null : askedTemp ?? seaGrid?.value ?? null
   const seaKm = askedTemp != null ? sea.km : seaGrid?.km ?? 0
   const seaNote = satOk ? `(satellite, ${shortDay(sat.day)}${sat.near ? ', mare vicino' : ''})` : `(modello${seaKm >= SEA_GRID_KM ? `, a ${Math.round(seaKm)} km` : ''})`
+
+  // Marea al porto di riferimento, all'ora del cursore (come nel pannello METEO)
+  const tideSource = useTide(menu?.lat ?? null, menu?.lon ?? null, !!menu)
+  const tide = useMemo(
+    () => (tideSource ? tideAt(tideSource.port, Date.now() + timeOffset * 3600000, { levels: tideSource.levels, pressures: tidePressures(hourly, baro) }) : null),
+    [tideSource, hourly, baro, timeOffset]
+  )
 
   // Altezza vera del menu: i dati arrivano dopo e lo allungano, e con una
   // stima le ultime voci finivano sotto il bordo dello schermo
@@ -441,6 +453,30 @@ export default function MapContextMenu({
                 navigator.onLine ? '— (i servizi non rispondono)' : '— (serve la rete)'
               ) : (
                 '— (nessun dato qui)'
+              )}
+            </div>
+          )}
+          {/* Anche risalendo un fiume, dove il fondale non c'è: basta un porto vicino */}
+          {tide && (depth !== null || satOk || tideSource.port.km <= TIDE_INLAND_KM) && (
+            <div className="mt-1 text-[calc(10px*var(--fs))] text-fog">
+              Marea <span className="font-mono text-xs font-semibold text-paper">{cmText(tide.v)} cm</span> {tide.trend} ({tideSource.port.name}
+              {tide.kind === 'astro' ? ', senza pressione' : ''})
+              {(tide.high || tide.low) && (
+                <div>
+                  {[
+                    ['alta', tide.high],
+                    ['bassa', tide.low],
+                  ]
+                    .filter(([, e]) => e)
+                    .sort((p, q) => p[1].t - q[1].t)
+                    .map(([name, e], i) => (
+                      <span key={name}>
+                        {i > 0 && ' · '}
+                        {name} {new Date(e.t).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })}{' '}
+                        <span className="font-mono font-semibold text-paper">{cmText(e.v)}</span>
+                      </span>
+                    ))}
+                </div>
               )}
             </div>
           )}

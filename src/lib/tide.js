@@ -131,3 +131,35 @@ export function tideExtremes(points, minCm = 2) {
   }
   return out
 }
+
+/** Pressione per waterLevel: quella dove guarda la carta; se manca, del barografo. */
+export function tidePressures(hourly, baro) {
+  const here = (hourly || []).filter((h) => h.pressure != null).map((h) => ({ t: new Date(h.t).getTime(), v: h.pressure }))
+  return here.length > 1 ? here : (baro?.model || []).map((x) => ({ t: x.t, v: x.p }))
+}
+
+/** "+8", "−17", "0" */
+export const cmText = (v) => {
+  const r = Math.round(v)
+  return `${r > 0 ? '+' : r < 0 ? '−' : ''}${Math.abs(r)}`
+}
+
+/** ferma, in salita o in discesa, dalla variazione in mezz'ora */
+export const tideTrend = (deltaCm) => (Math.abs(deltaCm) < 0.5 ? 'ferma' : deltaCm > 0 ? 'in salita' : 'in discesa')
+
+/**
+ * La marea a un istante: { v (cm), trend, high, low (prossime, { t, v } o
+ * undefined), kind } o null.
+ */
+export function tideAt(port, at, sources = {}) {
+  const H = 3600000
+  // Col cursore in fondo alle previsioni la finestra si accorcia, non si cambia metodo
+  const ends = [sources.levels, sources.pressures].map((x) => x?.[x.length - 1]?.t).filter((t) => t > at + H)
+  const { points, kind } = waterLevel(port, at - 8 * H, Math.min(at + 16 * H, ...ends.slice(0, 1)), sources)
+  if (points.length < 2) return null
+  const near = (ms) => points.reduce((a, b) => (Math.abs(b.t - ms) < Math.abs(a.t - ms) ? b : a))
+  const now = near(at)
+  if (Math.abs(now.t - at) > H) return null
+  const next = tideExtremes(points).filter((e) => e.t > at)
+  return { v: now.v, trend: tideTrend(near(at + H / 2).v - now.v), high: next.find((e) => e.high), low: next.find((e) => !e.high), kind }
+}

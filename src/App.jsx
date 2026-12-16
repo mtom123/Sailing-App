@@ -679,6 +679,8 @@ export default function App() {
             weather={weather}
             windField={shownWind}
             currentField={currentField}
+            hourly={weather.hourly}
+            baro={baro}
             raceRoute={raceIdeal.route}
             rainTileUrl={rainTileUrl}
             vessels={vessels}

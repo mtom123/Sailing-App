@@ -287,6 +287,8 @@ export default function MapView({
   weather,
   windField,
   currentField,
+  hourly = null, // previsioni orarie e barografo: la pressione per la marea
+  baro = null,
   rainTileUrl = null, // radar pioggia RainViewer (ultimo fotogramma)
   vessels,
   anchorages,
@@ -2190,6 +2192,8 @@ export default function MapView({
         boatPosition={geo.lat != null ? { lat: geo.lat, lon: geo.lon } : null}
         grib={grib}
         currentField={currentField}
+        hourly={hourly}
+        baro={baro}
       />
 
       {/* Meteogram popup */}
