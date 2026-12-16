@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Navigation2, MapPin, Anchor, X, Ship, BarChart3, Bookmark, Fish } from 'lucide-react'
 import { haversine, bearing, formatDeg, metersToNm, cardinal } from '../../lib/geo.js'
 import { depthHere } from '../../lib/depthHere.js'
@@ -33,6 +33,9 @@ const compass = (deg) => {
 
 // Oltre questa distanza il dato del punto di griglia non vale più per il punto toccato
 const NEAR_MAX_KM = 30
+// La temperatura del mare cambia piano: fino a qui basta la griglia già scaricata
+const SEA_GRID_KM = 10
+const SEA_RETRY_MS = [4000, 10000]
 // Da qui in su si dice da dove viene il dato ("a 4 km, al largo")
 const FAR_NOTE_KM = 3
 const kmBetween = (a, b) => {
@@ -131,18 +134,45 @@ export default function MapContextMenu({
     }
   }, [menu])
 
-  // Temperatura del mare: undefined = in arrivo, null = non scaricata
+  // Temperatura del mare: dalla griglia delle previsioni, che c'è già (anche
+  // senza rete). Solo se lì vicino non ha il dato si chiede per il punto, e si
+  // riprova: mentre si scarica una carta offline la richiesta può scadere.
+  // sea: undefined = in arrivo, null = non arrivata
   const [sea, setSea] = useState(undefined)
+  const seaGrid = useMemo(
+    () => (menu && grib?.grid ? nearestValue(grib.grid, menu, Date.now() + timeOffset * 3600000, (p, i) => p.seaTemp?.[i] ?? null) : null),
+    [menu, grib, timeOffset]
+  )
+  const askSea = !!menu && !(seaGrid && seaGrid.km <= SEA_GRID_KM)
   useEffect(() => {
-    if (!menu) return undefined
-    let alive = true
     setSea(undefined)
-    seaTempSeries(menu.lat, menu.lon).then((s) => alive && setSea(s))
+    if (!askSea) return undefined
+    let alive = true
+    let timer = null
+    const ask = async (n) => {
+      const s = await seaTempSeries(menu.lat, menu.lon)
+      if (!alive) return
+      setSea(s)
+      if (!s && n < SEA_RETRY_MS.length) timer = setTimeout(() => ask(n + 1), SEA_RETRY_MS[n])
+    }
+    ask(0)
     return () => {
       alive = false
+      clearTimeout(timer)
     }
-  }, [menu])
-  const seaTemp = sea ? seaTempAt(sea, Date.now() + timeOffset * 3600000) : null
+  }, [menu, askSea])
+  const askedTemp = sea ? seaTempAt(sea, Date.now() + timeOffset * 3600000) : null
+  const seaTemp = !askSea || askedTemp == null ? seaGrid?.value ?? null : askedTemp
+  const seaKm = !askSea || askedTemp == null ? seaGrid?.km ?? 0 : sea.km
+
+  // Altezza vera del menu: i dati arrivano dopo e lo allungano, e con una
+  // stima le ultime voci finivano sotto il bordo dello schermo
+  const menuRef = useRef(null)
+  const [realH, setRealH] = useState(0)
+  useLayoutEffect(() => {
+    const h = menuRef.current?.offsetHeight || 0
+    if (h !== realH) setRealH(h)
+  })
 
   // Ordinanze recenti delle Capitanerie qui vicino
   useEffect(() => {
@@ -343,7 +373,7 @@ export default function MapContextMenu({
   // Posizione dentro la carta (il menu sta nel suo riquadro, non nella finestra)
   const box = map.getContainer().getBoundingClientRect()
   const menuW = 220
-  const menuH = Math.min(actions.length * 44 + 250, box.height - 20)
+  const menuH = Math.min(realH || actions.length * 44 + 250, box.height - 20)
   const x = Math.max(10, Math.min(menu.x - box.left, box.width - menuW - 10))
   const y = Math.max(10, Math.min(menu.y - box.top, box.height - menuH - 10))
 
@@ -357,6 +387,7 @@ export default function MapContextMenu({
         className="absolute inset-0 z-[2000] cursor-default"
       />
       <div
+        ref={menuRef}
         onClickCapture={ignoreRelease}
         className="glass-strong absolute z-[2001] w-[220px] overflow-y-auto rounded-lg p-1 slide-up"
         style={{ left: x, top: y, maxHeight: box.height - 20 }}
@@ -382,16 +413,16 @@ export default function MapContextMenu({
           {depth !== null && (
             <div className="mt-1 text-[calc(10px*var(--fs))] text-fog">
               Temperatura mare{' '}
-              {sea === undefined ? (
-                '…'
-              ) : seaTemp != null ? (
+              {seaTemp != null ? (
                 <>
                   <span className="font-mono text-xs font-semibold text-paper">{oneDecimal(seaTemp)} °C</span>
                   {/* Le maglie del modello sono di vari km: si dice solo se il dato è lontano davvero */}
-                  {sea.km >= 10 && ` (a ${Math.round(sea.km)} km)`}
+                  {seaKm >= SEA_GRID_KM && ` (a ${Math.round(seaKm)} km)`}
                 </>
+              ) : sea === undefined ? (
+                '…'
               ) : sea === null ? (
-                '— (serve la rete)'
+                navigator.onLine ? '— (non arrivata, rete lenta)' : '— (serve la rete)'
               ) : (
                 '— (nessun dato qui)'
               )}

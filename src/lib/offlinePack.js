@@ -355,11 +355,15 @@ export function offlineZones() {
 
 /*
  * La rotta è già tutta dentro zone scaricate in dettaglio (zone, poligoni o
- * fasce di altre rotte)? Ogni punto della rotta, ogni 300 m, e i punti a
- * mezzo miglio da lui nelle quattro direzioni devono stare in una di esse.
+ * fasce di altre rotte)? Ogni punto della rotta, ogni 300 m, e i punti di
+ * fianco nelle quattro direzioni devono stare in una di esse.
  * La sola base generale non basta: non ha gli zoom di dettaglio.
+ * Di fianco si guarda un po' meno del mezzo miglio scaricato: con la misura
+ * esatta bastava spostare la rotta di pochi metri per riscaricarla tutta,
+ * quando i tasselli (quasi 2 km di lato) coprono già anche lo spostamento.
  */
 const COVER_STEP_M = 300
+const COVER_SIDE_M = NEAR_M - 350
 function inPolygonLL(pts, lat, lon) {
   let inside = false
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
@@ -396,9 +400,9 @@ export function routeCovered(points) {
           ? inPolygonLL(z.points, lat, lon)
           : nearRoute(z.points, lat, lon, z.bufferM - NEAR_M)
     )
-  const dLat = NEAR_M / 111320
+  const dLat = COVER_SIDE_M / 111320
   for (const p of samples(points, COVER_STEP_M)) {
-    const dLon = NEAR_M / (111320 * Math.cos((p.lat * Math.PI) / 180))
+    const dLon = COVER_SIDE_M / (111320 * Math.cos((p.lat * Math.PI) / 180))
     for (const [la, lo] of [[p.lat, p.lon], [p.lat + dLat, p.lon], [p.lat - dLat, p.lon], [p.lat, p.lon + dLon], [p.lat, p.lon - dLon]]) {
       if (!inAny(la, lo)) return false
     }

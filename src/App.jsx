@@ -688,7 +688,9 @@ export default function App() {
             windHud={windHudOn && !windOpen ? windShown : undefined}
             trackRec={track.current && track.stats ? { paused: track.status !== 'recording', distanceNm: track.stats.distanceNm } : null}
             onTrackStart={gpsOk && track.status === 'idle' ? track.start : null}
-            offlineDl={offline.status === 'running' && offline.progress?.total ? Math.round((100 * offline.progress.done) / offline.progress.total) : null}
+            // Solo se arriva davvero qualcosa dalla rete: ricontrollare i
+            // tasselli già salvati non è uno scaricamento
+            offlineDl={offline.status === 'running' && offline.progress?.bytes > 0 && offline.progress?.total ? Math.round((100 * offline.progress.done) / offline.progress.total) : null}
             shownTracks={track.shown}
             mob={mob}
             mobEst={mobShowEst ? { ...mobEst, active: mobTarget === 'est' } : null}

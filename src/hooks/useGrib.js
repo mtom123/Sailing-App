@@ -146,7 +146,7 @@ export default function useGrib(rawBounds, enabled, { snap = false } = {}) {
       const marineParams = new URLSearchParams({
         latitude: lats,
         longitude: lons,
-        hourly: 'wave_height,wave_direction,wave_period,ocean_current_velocity,ocean_current_direction',
+        hourly: 'wave_height,wave_direction,wave_period,ocean_current_velocity,ocean_current_direction,sea_surface_temperature',
         forecast_days: '3',
         timezone: 'UTC',
       })
@@ -186,6 +186,7 @@ export default function useGrib(rawBounds, enabled, { snap = false } = {}) {
             wave: m?.hourly?.wave_height || null,
             waveDir: m?.hourly?.wave_direction || null,
             wavePeriod: m?.hourly?.wave_period || null,
+            seaTemp: m?.hourly?.sea_surface_temperature || null,
             // Convert ocean current from km/h to knots (1 km/h = 0.539956 kn)
             currSpeed: m?.hourly?.ocean_current_velocity?.map((v) => (v != null ? v * 0.539956 : null)) || null,
             currDir: m?.hourly?.ocean_current_direction || null,
