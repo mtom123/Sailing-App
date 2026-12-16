@@ -4,6 +4,7 @@ import { Copy, Satellite } from 'lucide-react'
 import WindCompass from './WindCompass.jsx'
 import ForecastChart from './ForecastChart.jsx'
 import CurrentChart from './CurrentChart.jsx'
+import TideChart from './TideChart.jsx'
 import BaroChart from './BaroChart.jsx'
 import { pressureAt } from '../lib/barometer.js'
 import { cardinal, formatCoord, formatDeg } from '../lib/geo.js'
@@ -163,7 +164,7 @@ function hourAt(hourly, ms) {
   return best && best.d <= 90 * 60000 ? best.h : null
 }
 
-export default function InstrumentPanel({ geo, weather, boatData, depthLive, baro }) {
+export default function InstrumentPanel({ geo, weather, boatData, depthLive, baro, tide }) {
   const gpsOk = geo.lat != null && !geo.error
   // Cursore dei grafici, uno per tutti: muovendolo i riquadri in alto mostrano quell'ora
   const [hoverMs, setHoverMs] = useState(null)
@@ -251,6 +252,9 @@ export default function InstrumentPanel({ geo, weather, boatData, depthLive, bar
         </div>
         <div className="border-t border-line px-1.5 pb-3 pt-2">
           <CurrentChart hourly={hourly} hoverMs={hoverMs} onHover={onHover} />
+        </div>
+        <div className="border-t border-line px-1.5 pb-3 pt-2">
+          <TideChart tide={tide} hourly={hourly} baro={baro} hoverMs={hoverMs} onHover={onHover} />
         </div>
         <div className="border-t border-line px-1.5 pb-4 pt-2">
           <BaroChart baro={baro} hoverMs={hoverMs} onHover={onHover} />

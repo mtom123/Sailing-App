@@ -28,6 +28,7 @@ import { advanceCourse, racePlan, timerShown } from './lib/race.js'
 import { estimateDrift } from './lib/mobDrift.js'
 import { windFieldAt } from './lib/gribAt.js'
 import useOpenMeteo from './hooks/useOpenMeteo.js'
+import useTide from './hooks/useTide.js'
 import useBarometer from './hooks/useBarometer.js'
 import { alarming, baroReason, levelTitle } from './lib/barometer.js'
 import useWindField from './hooks/useWindField.js'
@@ -311,6 +312,7 @@ export default function App() {
 
   // Data hooks
   const weather = useOpenMeteo(view.center.lat, view.center.lon)
+  const tide = useTide(view.center.lat, view.center.lon, leftPanelOpen) // dove guarda la carta, come vento e onda
   // Barografo dove si è (GPS), se no dove guarda la carta
   const baro = useBarometer(geo.lat ?? view.center.lat, geo.lon ?? view.center.lon, sk.data.pressure ?? null)
   const windField = useWindField(view.bounds, windLayerOn)
@@ -653,7 +655,7 @@ export default function App() {
       {/* LEFT panel (instruments) */}
       {leftPanelOpen && (
         <div className="h-full w-[calc(280px*var(--fs))] min-w-[200px] max-w-[45%] flex-none" style={{ minHeight: 0 }}>
-          <InstrumentPanel geo={geo} weather={weather} boatData={sk.data} depthLive={depthLive} baro={baro} />
+          <InstrumentPanel geo={geo} weather={weather} boatData={sk.data} depthLive={depthLive} baro={baro} tide={tide} />
         </div>
       )}
       {/* LEFT panel (strumento del vento) */}

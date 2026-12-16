@@ -5,7 +5,7 @@ import ChartNow from './ChartNow.jsx'
 
 /*
  * Corrente prevista a 3 giorni (Marine API di Open-Meteo): la velocità è la
- * curva, le frecce dicono verso dove spinge. Da noi la marea è quasi nulla.
+ * curva, le frecce dicono verso dove spinge.
  * Serie singola: il titolo la identifica, nessuna legenda necessaria.
  */
 

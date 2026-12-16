@@ -137,6 +137,7 @@ export default function useOpenMeteo(lat, lon) {
           wind: fh?.wind_speed_10m?.[i] ?? null,
           gust: fh?.wind_gusts_10m?.[i] ?? null,
           windDir: fh?.wind_direction_10m?.[i] ?? null,
+          pressure: fh?.pressure_msl?.[i] ?? null,
           wave: mh?.wave_height?.[i] ?? null,
           wavePeriod: mh?.wave_period?.[i] ?? null,
           waveDir: mh?.wave_direction?.[i] ?? null,
