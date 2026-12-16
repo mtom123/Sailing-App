@@ -3,6 +3,7 @@ import { Navigation2, MapPin, Anchor, X, Ship, BarChart3, Bookmark, Fish } from 
 import { haversine, bearing, formatDeg, metersToNm, cardinal } from '../../lib/geo.js'
 import { depthHere } from '../../lib/depthHere.js'
 import { seaTempAt, seaTempSeries } from '../../lib/seaTemp.js'
+import { seaTempSat } from '../../lib/seaTempSat.js'
 import { bandAt, bandText } from '../../lib/coastBand.js'
 import { isMilitary, ordinancesNear } from '../../lib/ordinances.js'
 import { useAppStore } from '../../store/useAppStore.js'
@@ -36,6 +37,9 @@ const NEAR_MAX_KM = 30
 // La temperatura del mare cambia piano: fino a qui basta la griglia già scaricata
 const SEA_GRID_KM = 10
 const SEA_RETRY_MS = [4000, 10000]
+// Il satellite dice l'ultimo giorno: col cursore più avanti vale la previsione
+const SEA_SAT_MAX_H = 24
+const shortDay = (day) => new Date(`${day}T12:00:00Z`).toLocaleDateString('it-IT', { day: 'numeric', month: 'short' })
 // Da qui in su si dice da dove viene il dato ("a 4 km, al largo")
 const FAR_NOTE_KM = 3
 const kmBetween = (a, b) => {
@@ -134,16 +138,29 @@ export default function MapContextMenu({
     }
   }, [menu])
 
-  // Temperatura del mare: dalla griglia delle previsioni, che c'è già (anche
-  // senza rete). Solo se lì vicino non ha il dato si chiede per il punto, e si
-  // riprova: mentre si scarica una carta offline la richiesta può scadere.
-  // sea: undefined = in arrivo, null = non arrivata
+  // Temperatura del mare: dal satellite (Copernicus). Se non risponde, non ha
+  // il punto o il cursore è oltre un giorno, dalla griglia delle previsioni che
+  // c'è già (anche senza rete); solo se manca anche lì si chiede al modello.
+  // sat, sea: undefined = in arrivo, null = non arrivata
+  const [sat, setSat] = useState(undefined)
   const [sea, setSea] = useState(undefined)
+  const useSat = timeOffset <= SEA_SAT_MAX_H
+  useEffect(() => {
+    if (!menu) return undefined
+    let alive = true
+    setSat(undefined)
+    seaTempSat(menu.lat, menu.lon).then((v) => alive && setSat(v))
+    return () => {
+      alive = false
+    }
+  }, [menu])
   const seaGrid = useMemo(
     () => (menu && grib?.grid ? nearestValue(grib.grid, menu, Date.now() + timeOffset * 3600000, (p, i) => p.seaTemp?.[i] ?? null) : null),
     [menu, grib, timeOffset]
   )
-  const askSea = !!menu && !(seaGrid && seaGrid.km <= SEA_GRID_KM)
+  const satOk = useSat && sat?.c != null
+  const satWait = useSat && sat === undefined
+  const askSea = !!menu && !satOk && !satWait && !(seaGrid && seaGrid.km <= SEA_GRID_KM)
   useEffect(() => {
     setSea(undefined)
     if (!askSea) return undefined
@@ -161,9 +178,10 @@ export default function MapContextMenu({
       clearTimeout(timer)
     }
   }, [menu, askSea])
-  const askedTemp = sea ? seaTempAt(sea, Date.now() + timeOffset * 3600000) : null
-  const seaTemp = !askSea || askedTemp == null ? seaGrid?.value ?? null : askedTemp
-  const seaKm = !askSea || askedTemp == null ? seaGrid?.km ?? 0 : sea.km
+  const askedTemp = askSea && sea ? seaTempAt(sea, Date.now() + timeOffset * 3600000) : null
+  const seaTemp = satOk ? sat.c : satWait ? null : askedTemp ?? seaGrid?.value ?? null
+  const seaKm = askedTemp != null ? sea.km : seaGrid?.km ?? 0
+  const seaNote = satOk ? `(satellite, ${shortDay(sat.day)}${sat.near ? ', mare vicino' : ''})` : `(modello${seaKm >= SEA_GRID_KM ? `, a ${Math.round(seaKm)} km` : ''})`
 
   // Altezza vera del menu: i dati arrivano dopo e lo allungano, e con una
   // stima le ultime voci finivano sotto il bordo dello schermo
@@ -409,20 +427,18 @@ export default function MapContextMenu({
               '— (terra o nessun dato)'
             )}
           </div>
-          {/* A terra (nessun fondale) la riga non serve */}
-          {depth !== null && (
+          {/* Nell'entroterra la riga non serve; in un porto senza fondale noto sì */}
+          {(depth !== null || satOk) && (
             <div className="mt-1 text-[calc(10px*var(--fs))] text-fog">
               Temperatura mare{' '}
               {seaTemp != null ? (
                 <>
-                  <span className="font-mono text-xs font-semibold text-paper">{oneDecimal(seaTemp)} °C</span>
-                  {/* Le maglie del modello sono di vari km: si dice solo se il dato è lontano davvero */}
-                  {seaKm >= SEA_GRID_KM && ` (a ${Math.round(seaKm)} km)`}
+                  <span className="font-mono text-xs font-semibold text-paper">{oneDecimal(seaTemp)} °C</span> {seaNote}
                 </>
-              ) : sea === undefined ? (
+              ) : satWait || sea === undefined ? (
                 '…'
               ) : sea === null ? (
-                navigator.onLine ? '— (non arrivata, rete lenta)' : '— (serve la rete)'
+                navigator.onLine ? '— (i servizi non rispondono)' : '— (serve la rete)'
               ) : (
                 '— (nessun dato qui)'
               )}
