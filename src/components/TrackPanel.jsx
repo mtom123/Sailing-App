@@ -1,15 +1,14 @@
-import { useEffect, useState } from 'react'
-import { Circle, Download, Eye, EyeOff, Pause, Play, Square, Trash2, X } from 'lucide-react'
-import { downloadFile, trackToGPX } from '../lib/route.js'
+import { useEffect, useRef, useState } from 'react'
+import { Circle, Pause, Play, Square } from 'lucide-react'
+import Diary from './Diary.jsx'
+import { useAppStore } from '../store/useAppStore.js'
 import { fmtDuration } from '../lib/trackStats.js'
 
 /*
- * Registro di bordo, come sui plotter: registra / pausa / riprendi / stop e
- * salva, statistiche della traccia in corso e archivio delle tracce salvate
- * (mostra sulla carta, GPX, elimina).
+ * Scheda DIARIO: registra / pausa / riprendi / stop, la partenza automatica e
+ * sotto le navigazioni salvate (Diary.jsx). Fermata una registrazione si apre
+ * subito la sua pagina, per le note.
  */
-
-const fileName = (name) => `${name.replace(/[^\w\-àèéìòù ]+/gi, '').trim().replace(/\s+/g, '-') || 'traccia'}.gpx`
 
 function Stat({ label, value, unit, accent }) {
   return (
@@ -26,8 +25,9 @@ function Stat({ label, value, unit, accent }) {
 const btn = 'flex flex-1 items-center justify-center gap-1.5 border py-3 text-[calc(11px*var(--fs))] font-bold tracking-[0.15em] active:opacity-70 disabled:opacity-40'
 
 export default function TrackPanel({ track, gpsOk }) {
-  const { status, current, stats, wakeLock, saved, shownIds } = track
-  const [confirm, setConfirm] = useState(null) // id da eliminare o 'discard'
+  const { status, current, stats, wakeLock, lastSavedId } = track
+  const { autoTrack, setAutoTrack, diaryId, setDiaryId } = useAppStore()
+  const [confirm, setConfirm] = useState(null) // 'discard'
   const [, tick] = useState(0)
 
   // La durata scorre anche senza nuovi punti
@@ -37,14 +37,24 @@ export default function TrackPanel({ track, gpsOk }) {
     return () => clearInterval(id)
   }, [status])
 
-  const exportTrack = async (id) => {
-    const t = await track.getFull(id)
-    if (t) downloadFile(fileName(t.name), trackToGPX(t.segments, t.name))
+  // Appena salvata: la sua pagina
+  const seen = useRef(lastSavedId)
+  useEffect(() => {
+    if (lastSavedId && lastSavedId !== seen.current) setDiaryId(lastSavedId)
+    seen.current = lastSavedId
+  }, [lastSavedId, setDiaryId])
+
+  if (diaryId && track.saved.some((t) => t.id === diaryId)) {
+    return (
+      <div className="p-2">
+        <Diary track={track} openId={diaryId} onOpen={setDiaryId} />
+      </div>
+    )
   }
 
   return (
     <div className="p-2">
-      <div className="label pb-2">Registro di bordo</div>
+      <div className="label pb-2">Diario di bordo</div>
 
       {/* --- Traccia in corso --------------------------------------------- */}
       {current && stats ? (
@@ -102,74 +112,31 @@ export default function TrackPanel({ track, gpsOk }) {
       ) : (
         <>
           <button type="button" disabled={!gpsOk} onClick={track.start} className={`${btn} w-full border-phos bg-phos/10 text-phos`}>
-            <Circle size={12} /> REGISTRA TRACCIA
+            <Circle size={12} /> REGISTRA NAVIGAZIONE
           </button>
           <div className="pt-1 text-[calc(9px*var(--fs))] leading-relaxed text-fog">
             {gpsOk
-              ? 'Un punto ogni 10 m. La traccia si salva anche se chiudi l’app; mentre registri lo schermo resta acceso.'
+              ? 'Segna la traccia e, ogni mezz’ora, vento, onda e corrente dove sei. Mentre registri lo schermo resta acceso.'
               : 'Richiede il fix GPS.'}
           </div>
         </>
       )}
 
-      {/* --- Archivio ------------------------------------------------------ */}
-      <div className="label pb-1.5 pt-4">Tracce salvate</div>
-      {saved.length === 0 && <div className="text-[calc(10px*var(--fs))] text-fog">Nessuna traccia salvata.</div>}
-      {saved.map((t) => (
-        <div key={t.id} className="mb-1.5 border border-line bg-panel px-2 py-1.5">
-          <div className="flex items-start gap-2">
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[calc(12px*var(--fs))] font-bold text-paper">{t.name}</div>
-              <div className="text-[calc(10px*var(--fs))] tabular-nums text-fog">
-                {t.stats ? `${t.stats.distanceNm.toFixed(1)} nm · ${fmtDuration(t.stats.durationMs)} · media ${t.stats.avgKn.toFixed(1)} kn · max ${t.stats.maxKn.toFixed(1)} kn` : ''}
-              </div>
-            </div>
-            <button
-              type="button"
-              title={shownIds[t.id] ? 'Nascondi dalla carta' : 'Mostra sulla carta'}
-              onClick={() => track.toggleShown(t.id)}
-              className={`flex h-9 w-9 flex-none items-center justify-center border ${shownIds[t.id] ? 'border-phos text-phos' : 'border-line text-fog'}`}
-            >
-              {shownIds[t.id] ? <Eye size={15} /> : <EyeOff size={15} />}
-            </button>
-            <button
-              type="button"
-              title="Esporta GPX"
-              onClick={() => exportTrack(t.id)}
-              className="flex h-9 w-9 flex-none items-center justify-center border border-line text-paper"
-            >
-              <Download size={15} />
-            </button>
-            {confirm === t.id ? (
-              <>
-                <button
-                  type="button"
-                  title="Conferma eliminazione"
-                  onClick={() => {
-                    setConfirm(null)
-                    track.remove(t.id)
-                  }}
-                  className="flex h-9 flex-none items-center justify-center border border-danger px-2 text-[calc(10px*var(--fs))] font-bold text-danger"
-                >
-                  ELIMINA
-                </button>
-                <button type="button" title="Annulla" onClick={() => setConfirm(null)} className="flex h-9 w-9 flex-none items-center justify-center border border-line text-fog">
-                  <X size={15} />
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                title="Elimina"
-                onClick={() => setConfirm(t.id)}
-                className="flex h-9 w-9 flex-none items-center justify-center border border-line text-danger"
-              >
-                <Trash2 size={15} />
-              </button>
-            )}
-          </div>
-        </div>
-      ))}
+      <button type="button" role="switch" aria-checked={autoTrack} onClick={() => setAutoTrack(!autoTrack)} className="mt-2 flex w-full items-center gap-3 border border-line bg-panel px-2 py-2 text-left">
+        <span className="min-w-0 flex-1">
+          <span className="block text-[calc(11px*var(--fs))] font-bold text-paper">Parti da sola</span>
+          <span className="block text-[calc(9px*var(--fs))] leading-snug text-fog">
+            Registra quando la barca si muove e chiude dopo mezz&apos;ora ferma. Solo con TIMONE aperto sullo schermo.
+          </span>
+        </span>
+        <span className={`flex h-6 w-11 flex-none items-center rounded-full border p-0.5 ${autoTrack ? 'justify-end border-phos bg-phos/30' : 'justify-start border-line'}`}>
+          <span className={`rounded-full ${autoTrack ? 'bg-phos' : 'bg-fog'}`} style={{ width: 18, height: 18 }} />
+        </span>
+      </button>
+
+      {/* --- Diario -------------------------------------------------------- */}
+      <div className="label pb-1.5 pt-4">Navigazioni</div>
+      <Diary track={track} openId={null} onOpen={setDiaryId} />
     </div>
   )
 }

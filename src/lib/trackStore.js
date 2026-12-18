@@ -6,7 +6,8 @@
  *
  * Traccia: { id, name, start, end, status?, segments: [[[lat, lon, ts, sog, acc]]] }
  * (acc: precisione del fix in metri, dalle tracce del 6 dicembre 2026)
- * (ogni pausa apre un nuovo tratto), più stats calcolate al salvataggio.
+ * (ogni pausa apre un nuovo tratto), più stats calcolate al salvataggio, wxLog
+ * (meteo raccolto navigando) e diary (diario di bordo: lib/diary.js).
  */
 
 const DB_NAME = 'timone-tracks'
@@ -43,6 +44,24 @@ async function run(mode, fn) {
 export const getTrack = (id) => run('readonly', (s) => s.get(id))
 export const putTrack = (track) => run('readwrite', (s) => s.put(track))
 export const deleteTrack = (id) => run('readwrite', (s) => s.delete(id))
+
+/** Cambia una traccia in un colpo solo: due salvataggi vicini non si perdono */
+export async function updateTrack(id, change) {
+  const db = await openDB()
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite')
+    const store = tx.objectStore(STORE)
+    let next = null
+    store.get(id).onsuccess = (e) => {
+      if (!e.target.result) return
+      next = change(e.target.result)
+      store.put(next)
+    }
+    tx.oncomplete = () => resolve(next)
+    tx.onerror = () => reject(tx.error)
+    tx.onabort = () => reject(tx.error)
+  })
+}
 
 /** Tracce salvate con tutti i punti (copia di sicurezza) */
 export async function allTracks() {

@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import MapView from './components/v2/MapView.jsx'
 import RoutePanel from './components/v2/RoutePanel.jsx'
 import WeatherTimeline from './components/v2/WeatherTimeline.jsx'
 import AstroPanel from './components/AstroPanel.jsx'
 import WindPanel from './components/WindPanel.jsx'
 import { windOnBoard } from './lib/windCalc.js'
+import { liveSample } from './lib/diary.js'
 import ConnectivityIndicator from './components/v2/ConnectivityIndicator.jsx'
 import InstrumentPanel from './components/InstrumentPanel.jsx'
 import WetMode from './components/WetMode.jsx'
@@ -30,7 +31,7 @@ import { windFieldAt } from './lib/gribAt.js'
 import useOpenMeteo from './hooks/useOpenMeteo.js'
 import useTide from './hooks/useTide.js'
 import useBarometer from './hooks/useBarometer.js'
-import { alarming, baroReason, levelTitle } from './lib/barometer.js'
+import { alarming, baroReason, levelTitle, pressureAt } from './lib/barometer.js'
 import useWindField from './hooks/useWindField.js'
 import useAIS from './hooks/useAIS.js'
 import useAutopilot from './hooks/useAutopilot.js'
@@ -233,6 +234,7 @@ export default function App() {
     astroOpen,
     windOpen,
     windHudOn,
+    autoTrack,
     activeDrawer,
     setActiveDrawer,
     nightMode,
@@ -361,7 +363,10 @@ export default function App() {
   // Carta offline lungo la rotta (si scarica da sola con la rete)
   const offline = useOfflineRoute(route.waypoints, { editing: route.editing })
   const autopilot = useAutopilot({ wsUrl, nav: route.nav, waypoints: route.waypoints, geo })
-  const track = useTrack(geo)
+  // Diario: condizioni del punto per la registrazione, dai dati di adesso
+  const wxSources = useRef({})
+  const sampleWx = useCallback((lat, lon, t) => liveSample(lat, lon, t, wxSources.current), [])
+  const track = useTrack(geo, { auto: autoTrack, sampleWx })
 
   // Weather routing: in navigazione dalla barca, in preparazione dal primo punto
   // (la rotta scelta prende il posto di quella tracciata: deve partire da lì)
@@ -464,6 +469,7 @@ export default function App() {
     return () => clearInterval(timer)
   }, [mob])
   const boatWind = trueWind(sk.data)
+  wxSources.current = { grib, boatWind, pressure: sk.data.pressure ?? pressureAt(baro.model, Date.now()) }
   const liveWindSpeed = boatWind?.twd != null ? Math.round(boatWind.tws) : null
   const liveWindDir = boatWind?.twd != null ? Math.round(boatWind.twd) : null
   // Strumento del vento: la centralina se c'è, altrimenti la previsione nel
@@ -867,7 +873,7 @@ export default function App() {
                 { id: 'route', label: 'ROTTA' },
                 { id: 'anchors', label: 'ANCORE' },
                 { id: 'weather', label: 'METEO' },
-                { id: 'log', label: 'LOG' },
+                { id: 'log', label: 'DIARIO' },
                 { id: 'race', label: 'REGATA' },
               ].map((t) => {
                 const active = activeDrawer === t.id

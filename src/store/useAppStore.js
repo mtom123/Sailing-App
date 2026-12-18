@@ -91,6 +91,13 @@ export const useAppStore = create(
       setWindOpen: (windOpen) => set(windOpen ? { windOpen, leftPanelOpen: false, astroOpen: false } : { windOpen, windHudOn: true }),
       // Acceso di serie (nome nuovo: uno stato salvato vecchio non lo spegne)
       windHudOn: true,
+      // Diario: partenza automatica, pagina aperta, e punti da inquadrare sulla carta
+      autoTrack: false,
+      setAutoTrack: (autoTrack) => set({ autoTrack }),
+      diaryId: null,
+      setDiaryId: (diaryId) => set({ diaryId }),
+      fitRequest: null, // { points: [[lat, lon]], at }
+      requestFit: (points) => set({ fitRequest: { points, at: Date.now() } }),
       setWindHudOn: (windHudOn) => set({ windHudOn }),
       activeDrawer: null, // null | 'route' | 'anchors' | 'log' | 'weather' | 'boat'
       setActiveDrawer: (activeDrawer) => set({ activeDrawer }),
@@ -352,6 +359,7 @@ export const useAppStore = create(
         baroAlarm: s.baroAlarm,
         dayTheme: s.dayTheme,
         windHudOn: s.windHudOn,
+        autoTrack: s.autoTrack,
         textScale: s.textScale,
         anchorRadius: s.anchorRadius,
         wetAuto: s.wetAuto,

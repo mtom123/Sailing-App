@@ -31,6 +31,7 @@ const ISOBATH_VECTOR_MIN_ZOOM = 13
 import ConnectivityIndicator from './ConnectivityIndicator.jsx'
 import { BigValue, Position } from '../InstrumentPanel.jsx'
 import { MiniWind } from '../WindPanel.jsx'
+import { tripTitle } from '../../lib/diary.js'
 import MapContextMenu from './MapContextMenu.jsx'
 import DepthHover, { formatDepth } from './DepthHover.jsx'
 import { depthHere } from '../../lib/depthHere.js'
@@ -179,6 +180,9 @@ function vesselMarkerEl(rot) {
     iconAnchor: [12, 12],
   })
 }
+
+// I nomi scritti a mano (diario) non devono diventare codice della pagina
+const escapeHTML = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 
 function popupHTML(title, lines) {
   const rows = lines
@@ -1053,6 +1057,16 @@ export default function MapView({
     trail.setLatLngs(anchorTrail.map((p) => [p[0], p[1]]))
   }, [anchorWatch, anchorTrail, anchorOut, mapReady])
 
+  // === Diario: inquadra la traccia scelta ===
+  const fitRequest = useAppStore((s) => s.fitRequest)
+  useEffect(() => {
+    const map = mapRef.current
+    if (!mapReady || !map || !fitRequest?.points?.length) return
+    setFollow(false)
+    map.fitBounds(L.latLngBounds(fitRequest.points), { paddingTopLeft: [60, 230], paddingBottomRight: [90, 60], maxZoom: 15, animate: false })
+    useAppStore.setState({ fitRequest: null })
+  }, [fitRequest, mapReady, setFollow])
+
   // === Ricerca: la carta va sul risultato e lo segna con una spilla (toccala per toglierla) ===
   const searchPin = useRef(null)
   const pickPlace = async (picked) => {
@@ -1533,7 +1547,7 @@ export default function MapView({
       const date = new Date(t.start).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' })
       L.polyline(segs, { color: '#FF8C1A', weight: 3, opacity: 0.9, interactive: !tapTool })
         .bindPopup(
-          popupHTML(t.name, [
+          popupHTML(escapeHTML(tripTitle(t)), [
             { label: 'Data', value: date, color: 'var(--color-fog)' },
             { label: 'Miglia', value: `${t.stats?.distanceNm?.toFixed(1) ?? '--'} nm` },
             { label: 'Media / max', value: `${t.stats?.avgKn?.toFixed(1) ?? '--'} / ${t.stats?.maxKn?.toFixed(1) ?? '--'} kn` },
@@ -1545,6 +1559,32 @@ export default function MapView({
       const last = lastSeg[lastSeg.length - 1]
       L.circleMarker(first, { radius: 5, color: '#fff', weight: 2, fillColor: '#2ECC71', fillOpacity: 1, interactive: false }).addTo(group)
       L.circleMarker(last, { radius: 5, color: '#fff', weight: 2, fillColor: '#FF3B30', fillOpacity: 1, interactive: false }).addTo(group)
+      // Diario: il vento dove si era, con freccia e nodi; al tocco onda, corrente e pressione
+      const log = (t.diary?.log || []).filter((s) => s.wind != null && s.dir != null)
+      const every = Math.ceil(log.length / 10)
+      log
+        .filter((_, i) => i % every === 0)
+        .forEach((s) => {
+          const num = (v, unit, d = 1) => (v != null ? `${v.toFixed(d).replace('.', ',')} ${unit}` : '--')
+          L.marker([s.lat, s.lon], {
+            interactive: !tapTool,
+            icon: L.divIcon({
+              className: '',
+              iconSize: [44, 24],
+              iconAnchor: [-6, 12],
+              html: `<div style="display:flex;align-items:center;gap:2px;width:max-content;padding:2px 5px;border-radius:9px;background:rgba(10,22,32,0.82);color:#F2F2F2;font:700 11px sans-serif"><svg width="13" height="13" viewBox="-7 -7 14 14" style="transform:rotate(${s.dir + 180}deg)"><path d="M0,-6 L4,2 L1,1 L1,6 L-1,6 L-1,1 L-4,2 Z" fill="#4FC3F7"/></svg>${s.wind}</div>`,
+            }),
+          })
+            .bindPopup(
+              popupHTML(new Date(s.t).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' }), [
+                { label: s.src === 'bordo' ? 'Vento (a bordo)' : 'Vento', value: `${s.wind} kn da ${cardinal(s.dir)}${s.gust > s.wind + 2 ? `, raffiche ${s.gust}` : ''}` },
+                { label: 'Onda', value: `${num(s.wave, 'm')}${s.waveDir != null ? ` da ${cardinal(s.waveDir)}` : ''}` },
+                { label: 'Corrente', value: `${num(s.cur, 'kn')}${s.cur >= 0.1 && s.curDir != null ? ` verso ${cardinal(s.curDir)}` : ''}` },
+                { label: 'Pressione', value: num(s.hPa, 'hPa', 0) },
+              ])
+            )
+            .addTo(group)
+        })
     }
   }, [shownTracks, mapReady, tapTool])
 
@@ -2004,10 +2044,10 @@ export default function MapView({
               <span className="text-[calc(9px*var(--fs))] font-bold">CETACEI</span>
             </button>
             {/* Traccia: ferma, un tocco la fa partire; partita, il tocco apre il
-                Log (pausa e stop stanno lì, così non si ferma per sbaglio) */}
+                Diario (pausa e stop stanno lì, così non si ferma per sbaglio) */}
             <button
               type="button"
-              title={trackRec ? 'Traccia: pausa e stop nel Log' : onTrackStart ? 'Fai partire la traccia' : 'Traccia: serve il GPS'}
+              title={trackRec ? 'Traccia: pausa e stop nel Diario' : onTrackStart ? 'Fai partire la traccia' : 'Traccia: serve il GPS'}
               onClick={() => (!trackRec && onTrackStart ? onTrackStart() : setActiveDrawer('log'))}
               className={`mt-1.5 flex h-12 w-[calc(48px*var(--fs))] flex-col items-center justify-center gap-0.5 rounded-l-lg shadow-lg transition-colors ${
                 trackRec ? (trackRec.paused ? 'bg-warn text-black' : 'bg-white text-danger') : 'bg-danger text-white'

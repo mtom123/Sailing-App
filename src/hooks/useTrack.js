@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { haversine } from '../lib/geo.js'
-import { CURRENT, deleteTrack, getTrack, listTracks, putTrack } from '../lib/trackStore.js'
+import { CURRENT, deleteTrack, getTrack, listTracks, putTrack, updateTrack } from '../lib/trackStore.js'
 import { trackStats } from '../lib/trackStats.js'
 import { MAX_ACCURACY_M, cleanSegments, screenFix } from '../lib/trackFilter.js'
+import { LOG_EVERY_MS } from '../lib/diary.js'
+import { STOP_AFTER_MS, lastMoving, onWater, watchDeparture } from '../lib/autoTrack.js'
 
 /*
  * Registro di bordo, come i plotter: registra, metti in pausa, riprendi,
@@ -15,6 +17,10 @@ import { MAX_ACCURACY_M, cleanSegments, screenFix } from '../lib/trackFilter.js'
  * Mentre registra tiene lo schermo acceso: su iPad un'app web a schermo
  * spento non riceve il GPS. Sulla carta, nelle statistiche e nel GPX le
  * tracce passano dallo stesso filtro, anche quelle registrate prima.
+ *
+ * Ogni mezz'ora segna anche vento, onda e corrente del punto (sampleWx, per il
+ * diario). Con `auto` parte da sola quando la barca si muove e si chiude dopo
+ * mezz'ora ferma (lib/autoTrack.js).
  */
 
 const MIN_STEP_M = 10
@@ -24,7 +30,7 @@ const SAVE_EVERY = 10 // punti
 const defaultName = (ts) =>
   `Traccia ${new Date(ts).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`
 
-export default function useTrack(geo) {
+export default function useTrack(geo, { auto = false, sampleWx } = {}) {
   const [status, setStatus] = useState('idle') // 'idle' | 'recording' | 'paused'
   const [current, setCurrent] = useState(null) // { id, name, start, segments }
   const [saved, setSaved] = useState([]) // elenco senza punti
@@ -34,6 +40,9 @@ export default function useTrack(geo) {
   const filter = useRef({}) // ultima posizione buona e fix in attesa di conferma
   const currentRef = useRef(null)
   currentRef.current = current
+  const departure = useRef({}) // movimento a traccia ferma, per la partenza automatica
+  const checking = useRef(false)
+  const [lastSavedId, setLastSavedId] = useState(null)
 
   // Avvio: archivio e traccia rimasta a metà (si riprende da dove era)
   useEffect(() => {
@@ -41,7 +50,7 @@ export default function useTrack(geo) {
     getTrack(CURRENT)
       .then((t) => {
         if (!t) return
-        setCurrent({ id: CURRENT, name: t.name, start: t.start, segments: t.segments })
+        setCurrent({ id: CURRENT, name: t.name, start: t.start, segments: t.segments, wxLog: t.wxLog || [], auto: !!t.auto })
         setStatus(t.status === 'recording' ? 'recording' : 'paused')
       })
       .catch(() => {})
@@ -76,12 +85,49 @@ export default function useTrack(geo) {
       geo.accuracy != null ? Math.round(geo.accuracy) : null,
     ]
     const next = { ...track, segments: [...segments.slice(0, -1), [...seg, point]] }
+    const wxLog = track.wxLog || []
+    if (!wxLog.length || ts - wxLog[wxLog.length - 1].t >= LOG_EVERY_MS) {
+      const sample = sampleWx?.(geo.lat, geo.lon, ts)
+      if (sample) next.wxLog = [...wxLog, sample]
+    }
     setCurrent(next)
     if (++sinceSave.current >= SAVE_EVERY) {
       sinceSave.current = 0
       persist(next, 'recording')
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status, geo.lat, geo.lon, geo.ts, geo.accuracy, geo.sog, persist])
+
+  // Automatica: parte quando la barca si muove sull'acqua…
+  useEffect(() => {
+    if (!auto || status !== 'idle' || geo.lat == null || checking.current) return
+    if (geo.accuracy != null && geo.accuracy > MAX_ACCURACY_M) return
+    const points = watchDeparture(departure.current, { lat: geo.lat, lon: geo.lon, ts: geo.ts || Date.now(), sog: geo.sog, acc: geo.accuracy })
+    if (!points) return
+    checking.current = true
+    const from = points[0]
+    const now = points[points.length - 1]
+    Promise.all([onWater(from.lat, from.lon), onWater(now.lat, now.lon)])
+      .then(([a, b]) => {
+        // Costa illeggibile (senza rete, zona mai vista): si registra, meglio una in più
+        const wet = b !== false && (a !== false || b === true)
+        if (wet && !currentRef.current) begin(points, true)
+        else departure.current.buffer = []
+      })
+      .finally(() => {
+        checking.current = false
+      })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auto, status, geo.lat, geo.lon, geo.ts, geo.sog])
+
+  // …e si chiude dopo mezz'ora ferma, all'ora dell'ultimo movimento
+  useEffect(() => {
+    const track = currentRef.current
+    if (status !== 'recording' || !track?.auto || geo.lat == null) return
+    const last = lastMoving(track.segments)
+    if (last && (geo.ts || Date.now()) - last >= STOP_AFTER_MS && !(geo.sog >= 0.8)) stopAndSave(last)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status, geo.ts, geo.sog])
 
   // Schermo sempre acceso mentre registra (Screen Wake Lock)
   useEffect(() => {
@@ -117,14 +163,19 @@ export default function useTrack(geo) {
     }
   }, [status, persist])
 
-  const start = () => {
-    const now = Date.now()
-    const track = { id: CURRENT, name: defaultName(now), start: now, segments: [[]] }
+  // points: fix già raccolti prima di partire (partenza automatica)
+  const begin = (points = [], byItself = false) => {
+    const now = points[0]?.ts ?? Date.now()
+    const segment = points.map((p) => [Math.round(p.lat * 1e6) / 1e6, Math.round(p.lon * 1e6) / 1e6, p.ts, p.sog != null ? Math.round(p.sog * 10) / 10 : null, p.acc != null ? Math.round(p.acc) : null])
+    const track = { id: CURRENT, name: defaultName(now), start: now, segments: [segment], wxLog: [], auto: byItself }
     filter.current = {}
+    departure.current = { buffer: [], armed: false }
+    currentRef.current = track
     setCurrent(track)
     setStatus('recording')
     persist(track, 'recording')
   }
+  const start = () => begin()
 
   const pause = () => {
     setStatus('paused')
@@ -141,21 +192,26 @@ export default function useTrack(geo) {
     persist(next, 'recording')
   }
 
-  const stopAndSave = async () => {
+  // endMs: ora di arrivo se la traccia si chiude da sola (la sosta dopo si toglie)
+  const stopAndSave = async (endMs) => {
     const track = currentRef.current
     setStatus('idle')
     setCurrent(null)
-    const segments = track.segments.filter((s) => s.length)
+    departure.current = { buffer: [], armed: false }
+    const end = Number.isFinite(endMs) ? endMs : Date.now()
+    const segments = track.segments.map((s) => s.filter((p) => p[2] <= end)).filter((s) => s.length)
     if (segments.flat().length >= 2) {
-      const end = Date.now()
-      const done = { id: `t${track.start}`, name: track.name, start: track.start, end, segments, stats: trackStats(cleanSegments(segments), track.start, end) }
-      await putTrack(done).catch(() => {})
+      const done = { id: `t${track.start}`, name: track.name, start: track.start, end, segments, wxLog: (track.wxLog || []).filter((w) => w.t <= end), stats: trackStats(cleanSegments(segments), track.start, end), diary: {} }
+      await putTrack(done)
+        .then(() => setLastSavedId(done.id))
+        .catch(() => {})
     }
     await deleteTrack(CURRENT).catch(() => {})
     setSaved(await listTracks().catch(() => []))
   }
 
   const discard = async () => {
+    departure.current = { buffer: [], armed: false }
     setStatus('idle')
     setCurrent(null)
     await deleteTrack(CURRENT).catch(() => {})
@@ -167,11 +223,13 @@ export default function useTrack(geo) {
     setSaved(await listTracks().catch(() => []))
   }
 
-  const rename = async (id, name) => {
-    const t = await getTrack(id)
-    if (!t) return
-    await putTrack({ ...t, name })
-    setSaved(await listTracks().catch(() => []))
+  // Diario: campi aggiunti o cambiati; la traccia mostrata sulla carta segue
+  const updateDiary = async (id, patch) => {
+    const next = await updateTrack(id, (t) => ({ ...t, diary: { ...t.diary, ...patch } }))
+    if (!next) return
+    const { segments: _, ...rest } = next
+    setSaved((list) => list.map((t) => (t.id === id ? rest : t)))
+    setShown((s) => (s[id] ? { ...s, [id]: { ...s[id], diary: next.diary } } : s))
   }
 
   const toggleShown = async (id) => {
@@ -181,6 +239,13 @@ export default function useTrack(geo) {
     }
     const t = await getTrack(id)
     if (t) setShown((s) => ({ ...s, [id]: { ...t, segments: cleanSegments(t.segments) } }))
+  }
+
+  // Solo questa sulla carta; ritorna la traccia, per inquadrarla
+  const showOnly = async (id) => {
+    const t = await getFull(id)
+    if (t) setShown({ [id]: t })
+    return t
   }
 
   // Il GPX esce pulito, come la traccia sulla carta
@@ -207,8 +272,10 @@ export default function useTrack(geo) {
     stopAndSave,
     discard,
     remove,
-    rename,
+    updateDiary,
     toggleShown,
+    showOnly,
+    lastSavedId,
     getFull,
   }
 }
