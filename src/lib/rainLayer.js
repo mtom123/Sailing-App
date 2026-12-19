@@ -1,6 +1,6 @@
 import L from 'leaflet'
 import { cardinal } from './geo.js'
-import { drawModel, fieldAt, hoursAt, modelBox, modelHour, modelHourReady } from './rainModel.js'
+import { MODEL_WET_MM, drawModel, fieldAt, hoursAt, modelBox, modelHour, modelHourReady, morph } from './rainModel.js'
 import { drawAhead, radarFrames, radarMosaic, rainGrid, rainMotion, rateOf } from './rainRadar.js'
 
 /*
@@ -8,7 +8,8 @@ import { drawAhead, radarFrames, radarMosaic, rainGrid, rainMotion, rateOf } fro
  * - fino ad adesso, l'immagine del radar di quell'ora;
  * - per la prima ora l'ultima immagine portata avanti col movimento misurato
  *   (rainRadar.js);
- * - poi si sfuma nel modello (rainModel.js), fino a tre giorni.
+ * - poi il modello (rainModel.js), fino a tre giorni. Il passaggio è breve:
+ *   due immagini diverse mezze trasparenti fanno solo nebbia.
  * Dove la pioggia è poco prevedibile il radar cede il posto al modello prima.
  * Tutto su un canvas solo, agganciato a una zona più larga della vista: il
  * cursore scorre senza scaricare niente di nuovo.
@@ -18,13 +19,13 @@ const TILE = 256
 const PAD_KM = 200 // attorno alla vista: da lì arriva la pioggia della prossima ora
 const KEEP_KM = 90 // finché la vista resta così dentro la zona, non si rifà
 const MAX_TILES = 30
-const MODEL_PX = 96 // pixel del modello per tassello: le maglie sono di 6 km
+const MODEL_PX = 160 // pixel del modello per tassello: più fitto delle maglie, per bordi netti
 const REFRESH_MS = 5 * 60000
 const MIN = 60000
 const HOUR = 3600000
 // Minuti dall'ultima immagine: fino a `full` solo radar, a `gone` solo modello.
 // Meno le immagini passate si somigliano, prima il radar cede il posto
-const fadeFor = (q) => (q >= 0.6 ? { full: 60, gone: 100 } : q >= 0.35 ? { full: 30, gone: 75 } : { full: 15, gone: 45 })
+const fadeFor = (q) => (q >= 0.6 ? { full: 75, gone: 90 } : q >= 0.35 ? { full: 45, gone: 60 } : { full: 20, gone: 35 })
 const WET_MM = 0.3
 const AHEAD_H = 12 // quanto avanti si cerca la pioggia sul punto
 const PRELOAD_H = 6
@@ -273,11 +274,13 @@ export class RainLayer {
     const hours = hoursAt(t)
     const fields = await Promise.all(hours.map((h) => modelHour(box, h.end)))
     if (fields.some((f) => !f) || region !== this.region) return null
+    const parts = await morph(fields.map((field, i) => ({ field, w: hours[i].w })))
+    if (region !== this.region) return null
     const canvas = document.createElement('canvas')
     canvas.width = region.nx * MODEL_PX
     canvas.height = region.ny * MODEL_PX
     const lons = Float64Array.from({ length: canvas.width }, (_, x) => lonOf(region.x0 + (x + 0.5) / MODEL_PX, region.n))
-    drawModel(canvas, fields.map((field, i) => ({ field, w: hours[i].w })), (y) => latOf(region.y0 + (y + 0.5) / MODEL_PX, region.n), (x) => lons[x])
+    drawModel(canvas, parts, (y) => latOf(region.y0 + (y + 0.5) / MODEL_PX, region.n), (x) => lons[x])
     this.modelCanvas = { t, canvas }
     return canvas
   }
@@ -331,7 +334,7 @@ export class RainLayer {
     // Meno di un'ora di dati (stanno arrivando) non dice ancora niente
     if (!steps.length || steps[steps.length - 1].t < now + HOUR) return null
     const where = this.point ? 'dove sei' : 'al centro carta'
-    const wet = (s) => s.mm >= WET_MM
+    const wet = (s) => s.mm >= (s.radar ? WET_MM : MODEL_WET_MM) // come si vede sulla carta
     const about = (s) => (s.radar ? `verso le ${hhmm(Math.round(s.t / (5 * MIN)) * 5 * MIN)}` : `attorno alle ${new Date(s.t + 30 * MIN).getHours()}`)
     const first = steps.findIndex(wet)
     if (first < 0) return { wet: false, text: `Niente pioggia ${where} fino alle ${hhmm(Math.floor(steps[steps.length - 1].t / HOUR) * HOUR)}` }

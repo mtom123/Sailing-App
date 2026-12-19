@@ -13,7 +13,7 @@
 
 const INDEX = 'https://api.rainviewer.com/public/weather-maps.json'
 const TILE = 256
-const CELL = 4 // pixel del radar per cella del confronto (~3,5 km da noi)
+export const CELL = 4 // pixel del radar per cella del confronto (~3,5 km da noi)
 const MAX_KMH = 126
 const WINDOW = 64 // celle: finestre di ~220 km, una ogni mezza finestra
 const MIN_WET = 60 // celle bagnate sotto cui non c'è niente da seguire
@@ -188,19 +188,35 @@ export async function rainMotion(grids, kmPerPx, alive = () => true) {
 }
 
 const BLOCK = 16
+// Movimento di ogni riquadro, calcolato una volta sola: in PLAY si ridisegna
+// di continuo e il movimento non cambia
+function blocksOf(motion, width, height) {
+  const key = `${width}x${height}`
+  if (motion.blocks?.key === key) return motion.blocks.list
+  const list = []
+  for (let y = 0; y < height; y += BLOCK) {
+    for (let x = 0; x < width; x += BLOCK) {
+      const m = motion.at(x + BLOCK / 2, y + BLOCK / 2)
+      list.push(x, y, m.vx, m.vy)
+    }
+  }
+  motion.blocks = { key, list }
+  return list
+}
+
 /** Disegna l'immagine portata avanti di `hours`, ogni riquadro col suo movimento */
 export function drawAhead(ctx, img, motion, hours) {
-  for (let y = 0; y < img.height; y += BLOCK) {
-    for (let x = 0; x < img.width; x += BLOCK) {
-      const m = motion.at(x + BLOCK / 2, y + BLOCK / 2)
-      const sx = Math.round(x - m.vx * hours)
-      const sy = Math.round(y - m.vy * hours)
-      // Solo la parte che sta nell'immagine: Safari non taglia da solo allo stesso modo
-      const cx = Math.max(0, -sx)
-      const cy = Math.max(0, -sy)
-      const w = Math.min(BLOCK, img.width - sx) - cx
-      const h = Math.min(BLOCK, img.height - sy) - cy
-      if (w > 0 && h > 0) ctx.drawImage(img, sx + cx, sy + cy, w, h, x + cx, y + cy, w, h)
-    }
+  const b = blocksOf(motion, img.width, img.height)
+  for (let i = 0; i < b.length; i += 4) {
+    const x = b[i]
+    const y = b[i + 1]
+    const sx = Math.round(x - b[i + 2] * hours)
+    const sy = Math.round(y - b[i + 3] * hours)
+    // Solo la parte che sta nell'immagine: Safari non taglia da solo allo stesso modo
+    const cx = Math.max(0, -sx)
+    const cy = Math.max(0, -sy)
+    const w = Math.min(BLOCK, img.width - sx) - cx
+    const h = Math.min(BLOCK, img.height - sy) - cy
+    if (w > 0 && h > 0) ctx.drawImage(img, sx + cx, sy + cy, w, h, x + cx, y + cy, w, h)
   }
 }

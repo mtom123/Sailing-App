@@ -1,8 +1,16 @@
+import { CELL, rainMotion } from './rainRadar.js'
+
 /*
  * Pioggia prevista, ora per ora fino a tre giorni: modello ICON-EU del
  * servizio meteo tedesco (DWD, dati aperti, maglie di ~6 km), come valori in
- * mm e non come immagine: i colori sono quelli del radar e tra un'ora e
- * l'altra si sfuma. Ogni campo è la pioggia caduta nell'ora che finisce lì.
+ * mm e non come immagine: i colori sono quelli del radar. Ogni campo è la
+ * pioggia caduta nell'ora che finisce lì; tra un'ora e l'altra le macchie si
+ * spostano (morph), sfumarle le allargava e le sbiadiva.
+ *
+ * Si colora da mezzo millimetro: il modello spalma pioviggini che il radar non
+ * vede. 19/12/2026, sette zone d'Europa: radar visibile sul 22% della
+ * superficie; modello da 0,1 mm 29% (Liguria 60 contro 35), da 0,5 mm 15%
+ * (Liguria 37), e indovina altrettanto.
  *
  * La corsa del modello (REFERENCE_TIME) va sempre detta: senza, il server dà la
  * più vecchia che ha, di un giorno e mezzo prima (19/12/2026: mappa uguale a
@@ -155,6 +163,72 @@ export function hoursAt(ms) {
   return [{ end: k * HOUR, w: 1 - w }, { end: (k + 1) * HOUR, w }].filter((h) => h.w > 0.02)
 }
 
+// Movimento tra due ore: lo stesso confronto del radar, sulle maglie del modello
+const motions = new WeakMap() // campo → Map(campo dopo → promessa)
+function motionBetween(a, b) {
+  if (!motions.has(a)) motions.set(a, new Map())
+  const known = motions.get(a)
+  if (!known.has(b)) {
+    const grid = (f) => {
+      let wet = 0
+      const v = Float32Array.from(f.values, (mm) => (mm >= 0.3 ? (wet++, Math.log(1 + mm * 3)) : 0))
+      return { w: f.width, h: f.height, v, wet }
+    }
+    known.set(b, rainMotion([{ t: 0, grid: grid(a) }, { t: HOUR, grid: grid(b) }], (a.dy * 111.2) / CELL).catch(() => null))
+  }
+  return known.get(b)
+}
+
+const MESH = 8 // maglie tra due punti del movimento: in mezzo si interpola
+// Il campo spostato di `hours` col movimento dato
+function shifted(f, motion, hours) {
+  const mw = Math.ceil(f.width / MESH) + 1
+  const mh = Math.ceil(f.height / MESH) + 1
+  const ux = new Float32Array(mw * mh)
+  const uy = new Float32Array(mw * mh)
+  for (let j = 0; j < mh; j++) {
+    for (let i = 0; i < mw; i++) {
+      const m = motion.at(i * MESH * CELL, j * MESH * CELL)
+      ux[j * mw + i] = (m.vx / CELL) * hours
+      uy[j * mw + i] = (m.vy / CELL) * hours
+    }
+  }
+  const mix = (a, i, tx, ty) => (a[i] * (1 - tx) + a[i + 1] * tx) * (1 - ty) + (a[i + mw] * (1 - tx) + a[i + mw + 1] * tx) * ty
+  const values = new Float32Array(f.values.length)
+  for (let y = 0; y < f.height; y++) {
+    const j = Math.floor(y / MESH)
+    for (let x = 0; x < f.width; x++) {
+      const i = Math.floor(x / MESH)
+      const k = j * mw + i
+      const tx = x / MESH - i
+      const ty = y / MESH - j
+      // Fuori dal campo si prende il bordo: meglio che un buco asciutto
+      const sx = Math.max(0, Math.min(f.width - 1.001, x - mix(ux, k, tx, ty)))
+      const sy = Math.max(0, Math.min(f.height - 1.001, y - mix(uy, k, tx, ty)))
+      const x0 = Math.floor(sx)
+      const y0 = Math.floor(sy)
+      const p = y0 * f.width + x0
+      const fx = sx - x0
+      const fy = sy - y0
+      const v = f.values
+      values[y * f.width + x] = (v[p] * (1 - fx) + v[p + 1] * fx) * (1 - fy) + (v[p + f.width] * (1 - fx) + v[p + f.width + 1] * fx) * fy
+    }
+  }
+  return { ...f, values }
+}
+
+/**
+ * Le due ore attorno a un istante portate tutte e due lì: la prima avanti, la
+ * seconda indietro, così le stesse macchie si sovrappongono. parts: [{ field, w }]
+ */
+export async function morph(parts) {
+  if (parts.length < 2) return parts
+  const [a, b] = parts
+  const motion = await motionBetween(a.field, b.field)
+  if (!motion) return parts
+  return [{ field: shifted(a.field, motion, b.w), w: a.w }, { field: shifted(b.field, motion, -a.w), w: b.w }]
+}
+
 /** mm/ora in un punto del campo, interpolato */
 export function fieldAt(f, lat, lon) {
   const x = (lon - f.west) / f.dx - 0.5
@@ -169,33 +243,21 @@ export function fieldAt(f, lat, lon) {
   return (v[i] * (1 - tx) + v[i + 1] * tx) * (1 - ty) + (v[i + f.width] * (1 - tx) + v[i + f.width + 1] * tx) * ty
 }
 
-// Colori del radar RainViewer, per mm/ora: [mm, r, g, b, opacità]
-const RAMP = [
-  [0.1, 206, 197, 174, 0],
-  [0.15, 206, 197, 174, 110],
-  [0.3, 136, 209, 232, 180],
-  [1, 30, 150, 200, 215],
-  [2.5, 5, 105, 160, 230],
-  [5, 0, 75, 115, 235],
-  [7, 255, 226, 60, 240],
-  [14, 255, 150, 20, 245],
-  [28, 240, 45, 20, 250],
-  [60, 185, 25, 150, 255],
+export const MODEL_WET_MM = 0.5
+// Colori del radar RainViewer, da quanti mm/ora: [mm, r, g, b, opacità]. A
+// gradini e col bordo netto, come il radar: le sfumature sembravano nebbia
+const STEPS = [
+  [MODEL_WET_MM, 110, 198, 228, 215],
+  [1, 45, 160, 208, 225],
+  [2, 10, 120, 175, 232],
+  [3.5, 0, 88, 138, 236],
+  [5, 0, 66, 102, 240],
+  [7, 255, 226, 60, 244],
+  [11, 255, 170, 20, 246],
+  [17, 255, 110, 20, 248],
+  [26, 240, 45, 20, 250],
+  [50, 185, 25, 150, 255],
 ]
-// Tabella a passi logaritmici: il colore si legge, non si calcola per ogni pixel
-const LUT_N = 256
-const LUT_MIN = Math.log(0.1)
-const LUT_SPAN = Math.log(60) - LUT_MIN
-const LUT = new Uint8ClampedArray(LUT_N * 4)
-for (let i = 0; i < LUT_N; i++) {
-  const mm = Math.exp(LUT_MIN + (LUT_SPAN * i) / (LUT_N - 1))
-  let k = 1
-  while (k < RAMP.length - 1 && mm > RAMP[k][0]) k++
-  const a = RAMP[k - 1]
-  const b = RAMP[k]
-  const t = Math.max(0, Math.min(1, (mm - a[0]) / (b[0] - a[0])))
-  for (let c = 0; c < 4; c++) LUT[i * 4 + c] = a[c + 1] + (b[c + 1] - a[c + 1]) * t
-}
 
 /**
  * Disegna i campi sfumati [{ field, w }] su un canvas in Mercatore.
@@ -211,13 +273,15 @@ export function drawModel(canvas, parts, latAt, lonAt) {
     for (let x = 0; x < width; x++) {
       let mm = 0
       for (const p of parts) mm += p.w * fieldAt(p.field, lat, lonAt(x))
-      if (mm <= 0.1) continue
-      const i = Math.min(LUT_N - 1, Math.round(((Math.log(mm) - LUT_MIN) / LUT_SPAN) * (LUT_N - 1))) * 4
+      if (mm < MODEL_WET_MM) continue
+      let k = 0
+      while (k < STEPS.length - 1 && mm >= STEPS[k + 1][0]) k++
+      const c = STEPS[k]
       const o = (y * width + x) * 4
-      d[o] = LUT[i]
-      d[o + 1] = LUT[i + 1]
-      d[o + 2] = LUT[i + 2]
-      d[o + 3] = LUT[i + 3]
+      d[o] = c[1]
+      d[o + 1] = c[2]
+      d[o + 2] = c[3]
+      d[o + 3] = c[4]
     }
   }
   ctx.putImageData(img, 0, 0)
