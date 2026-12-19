@@ -121,6 +121,10 @@ export const useAppStore = create(
       setIsPlaying: (isPlaying) => set({ isPlaying }),
       playSpeed: 6, // ore per secondo
       setPlaySpeed: (playSpeed) => set({ playSpeed }),
+      // Pioggia: cosa si sta guardando (rainLayer.js) e cursore fine (6 ore) o a tre giorni
+      rainInfo: null,
+      rainFine: true,
+      setRainFine: (rainFine) => set({ rainFine }),
 
       // === AIS ===
       aisMode: 'sim',

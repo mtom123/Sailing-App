@@ -32,6 +32,7 @@ import ConnectivityIndicator from './ConnectivityIndicator.jsx'
 import { BigValue, Position } from '../InstrumentPanel.jsx'
 import { MiniWind } from '../WindPanel.jsx'
 import { tripTitle } from '../../lib/diary.js'
+import { RainLayer } from '../../lib/rainLayer.js'
 import MapContextMenu from './MapContextMenu.jsx'
 import DepthHover, { formatDepth } from './DepthHover.jsx'
 import { depthHere } from '../../lib/depthHere.js'
@@ -293,7 +294,6 @@ export default function MapView({
   currentField,
   hourly = null, // previsioni orarie e barografo: la pressione per la marea
   baro = null,
-  rainTileUrl = null, // radar pioggia RainViewer (ultimo fotogramma)
   vessels,
   anchorages,
   route,
@@ -828,22 +828,29 @@ export default function MapView({
     }
   }, [baseStyle, mapReady])
 
-  // === Radar pioggia (RainViewer) ===
-  // Il servizio gratuito dà immagini solo fino allo zoom 7: più vicino si
-  // ingrandiscono quelle (sfocate ma visibili) invece del riquadro d'errore
+  // === Pioggia: radar e previsione, all'ora del cursore del tempo (lib/rainLayer.js) ===
+  const rainRef = useRef(null)
   useEffect(() => {
     const map = mapRef.current
-    if (!mapReady || !map || !rainTileUrl) return undefined
-    if (!map.getPane('rainPane')) map.createPane('rainPane').style.zIndex = 380 // sopra carte e isobate, sotto le rotte
-    const layer = L.tileLayer(rainTileUrl, {
-      pane: 'rainPane',
-      maxNativeZoom: 7,
-      maxZoom: 20,
-      opacity: 0.6,
-      attribution: '© RainViewer',
-    }).addTo(map)
-    return () => map.removeLayer(layer)
-  }, [rainTileUrl, mapReady])
+    if (!mapReady || !map || !layers.rain) return undefined
+    const layer = new RainLayer(map, { onInfo: (rainInfo) => useAppStore.setState({ rainInfo }) })
+    rainRef.current = layer
+    layer.setTime(useAppStore.getState().timeOffset)
+    // Fuori da React: il cursore in PLAY cambia a ogni fotogramma
+    const stop = useAppStore.subscribe((s) => layer.setTime(s.timeOffset))
+    return () => {
+      stop()
+      layer.remove()
+      rainRef.current = null
+      useAppStore.setState({ rainInfo: null })
+    }
+  }, [layers.rain, mapReady])
+  // A passi di ~100 m: il punto serve solo a dire quando arriva la pioggia
+  const rainLat = geo.lat != null ? Math.round(geo.lat * 1000) / 1000 : null
+  const rainLon = geo.lon != null ? Math.round(geo.lon * 1000) / 1000 : null
+  useEffect(() => {
+    rainRef.current?.setPoint(rainLat != null ? { lat: rainLat, lon: rainLon } : null)
+  }, [rainLat, rainLon, layers.rain, mapReady])
 
   // === Mark personali ===
   // Toccarne uno apre la scheda, a meno di non stare mettendo punti sulla carta
@@ -2327,6 +2334,14 @@ function LayerPopover({ onClose, onDownloadArea }) {
       [{ key: 'landDetail', label: 'Strade e rilievo (carta più lenta)' }],
     ],
     [
+      'Meteo',
+      [
+        { key: 'wind', label: 'Vettori vento (con cursore del tempo)' },
+        { key: 'current', label: 'Correnti' },
+        { key: 'rain', label: 'Pioggia: radar e previsione' },
+      ],
+    ],
+    [
       'Pesca',
       [
         { key: 'seaTemp', label: 'Temperatura del mare' },
@@ -2351,14 +2366,6 @@ function LayerPopover({ onClose, onDownloadArea }) {
         { key: 'parks', label: 'Aree protette e zone militari' },
         { key: 'coastBand', label: 'Fascia dalla costa (balneazione)' },
         { key: 'ordinances', label: 'Ordinanze Capitanerie (90 giorni)' },
-      ],
-    ],
-    [
-      'Meteo',
-      [
-        { key: 'wind', label: 'Vettori vento (con cursore del tempo)' },
-        { key: 'current', label: 'Correnti' },
-        { key: 'rain', label: 'Radar pioggia' },
       ],
     ],
     [

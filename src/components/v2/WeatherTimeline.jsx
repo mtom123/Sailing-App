@@ -1,9 +1,43 @@
 import { useEffect, useRef } from 'react'
 import { useAppStore } from '../../store/useAppStore.js'
-import { Play, Pause, SkipBack, SkipForward, Clock } from 'lucide-react'
+import { CloudRain, Play, Pause, SkipBack, SkipForward, Clock } from 'lucide-react'
 
-const MIN_H = -12
-const MAX_H = 72
+/*
+ * Cursore del tempo di frecce, correnti e pioggia. Due scale: da 12 ore fa a
+ * tre giorni, o (con la pioggia accesa) da un'ora fa a sei ore avanti a passi
+ * di dieci minuti: un temporale si segue lì, su tre giorni sarebbe un pixel.
+ */
+const LONG = { min: -12, max: 72, step: 0.5, jump: 1, ticks: [-12, 0, 12, 24, 36, 48, 60, 72] }
+const FINE = { min: -1, max: 6, step: 1 / 6, jump: 1 / 6, ticks: [-1, 0, 1, 2, 3, 4, 5, 6] }
+const FINE_SPEED = 1 // ore al secondo nel PLAY della scala fine
+
+const RAIN_KIND = {
+  radar: 'RADAR',
+  nowcast: 'STIMA DAL RADAR',
+  model: 'PREVISIONE',
+  none: 'NON ARRIVATA',
+  loading: 'CARICO…',
+}
+
+function RainStrip({ info }) {
+  const kind = info?.kind || 'loading'
+  return (
+    <div className="flex items-center gap-2.5 whitespace-nowrap pb-1 text-[calc(11px*var(--fs))]">
+      <CloudRain size={14} className="flex-none text-phos" />
+      <span className="min-w-0 truncate">
+        <b className="text-paper">{info?.here?.text || 'Cerco la pioggia qui attorno…'}</b>
+        {info?.motion && <span className="pl-2.5 text-fog">{info.motion}</span>}
+      </span>
+      <span className={`ml-auto flex-none rounded px-1.5 py-0.5 text-[calc(9px*var(--fs))] font-bold tracking-wider ${kind === 'radar' ? 'bg-phos/15 text-phos' : kind === 'none' ? 'bg-warn/15 text-warn' : 'bg-raised text-fog'}`}>
+        {RAIN_KIND[kind]}
+      </span>
+      {/* Stessi colori per radar e previsione */}
+      <span title="Dalla pioggia debole alla forte" className="flex-none">
+        <span className="block h-2 w-14 rounded-sm" style={{ background: 'linear-gradient(90deg,#CEC5AE,#88D1E8,#1E96C8,#004B73,#FFE23C,#FF9614,#F02D14)' }} />
+      </span>
+    </div>
+  )
+}
 
 function fmtLabel(offsetH) {
   if (offsetH === 0) return 'ORA'
@@ -25,10 +59,12 @@ function fmtDate(offsetH) {
   return new Date(ms).toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'short' })
 }
 
-const TICKS = [-12, -6, -3, 0, 3, 6, 12, 18, 24, 36, 48, 60, 72]
-
 export default function WeatherTimeline() {
-  const { timeOffset, setTimeOffset, isPlaying, setIsPlaying, playSpeed, setPlaySpeed } = useAppStore()
+  const { timeOffset, setTimeOffset, isPlaying, setIsPlaying, playSpeed, setPlaySpeed, rainInfo, rainFine, setRainFine } = useAppStore()
+  const rainOn = useAppStore((s) => s.layers.rain)
+  const fine = rainOn && rainFine
+  const { min, max, step, jump, ticks } = fine ? FINE : LONG
+  const snap = (h) => Math.max(min, Math.min(max, Math.round(h / jump) * jump))
   const rafRef = useRef(null)
   const lastTickRef = useRef(0)
 
@@ -45,9 +81,9 @@ export default function WeatherTimeline() {
       lastTickRef.current = now
       // playSpeed = ore per secondo. L'ora si rilegge ogni volta dallo store:
       // quella della chiusura resterebbe ferma (prima il PLAY non avanzava)
-      const next = useAppStore.getState().timeOffset + (dt / 1000) * playSpeed
-      setTimeOffset(Math.min(MAX_H, next))
-      if (next >= MAX_H) {
+      const next = useAppStore.getState().timeOffset + (dt / 1000) * (fine ? FINE_SPEED : playSpeed)
+      setTimeOffset(Math.min(max, next))
+      if (next >= max) {
         setIsPlaying(false)
         return
       }
@@ -58,18 +94,31 @@ export default function WeatherTimeline() {
       if (rafRef.current) cancelAnimationFrame(rafRef.current)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isPlaying, playSpeed])
+  }, [isPlaying, playSpeed, fine])
 
-  const progress = ((timeOffset - MIN_H) / (MAX_H - MIN_H)) * 100
+  const pct = (h) => Math.max(0, Math.min(100, ((h - min) / (max - min)) * 100))
+  const progress = pct(timeOffset)
+  // Dalla scala lunga a quella fine: un'ora fuori scala torna ad adesso
+  const toggleScale = () => {
+    if (!fine && (timeOffset < FINE.min || timeOffset > FINE.max)) setTimeOffset(0)
+    setRainFine(!rainFine)
+  }
+  // In fondo alla corsa PLAY ricomincia
+  const togglePlay = () => {
+    if (!isPlaying && timeOffset >= max - 0.01) setTimeOffset(fine ? min : 0)
+    setIsPlaying(!isPlaying)
+  }
 
   return (
-    <div className="glass-strong border-t border-line flex items-center gap-3 px-3 py-2.5">
+    <div className={`glass-strong border-t border-line px-3 ${rainOn ? 'py-1.5' : 'py-2.5'}`}>
+    {rainOn && <RainStrip info={rainInfo} />}
+    <div className="flex items-center gap-3">
       {/* Play controls */}
       <div className="flex items-center gap-1">
         <button
           type="button"
-          title="Indietro 1h"
-          onClick={() => setTimeOffset(Math.max(MIN_H, Math.round(timeOffset) - 1))}
+          title={fine ? 'Indietro 10 minuti' : 'Indietro 1h'}
+          onClick={() => setTimeOffset(snap(timeOffset - jump))}
           className="touch rounded-md hover:bg-raised text-fog hover:text-paper p-1.5"
         >
           <SkipBack size={16} />
@@ -77,15 +126,15 @@ export default function WeatherTimeline() {
         <button
           type="button"
           title={isPlaying ? 'Pausa' : 'Play animazione'}
-          onClick={() => setIsPlaying(!isPlaying)}
+          onClick={togglePlay}
           className="touch rounded-md bg-phos/15 border border-phos/50 text-phos hover:bg-phos/25 p-1.5"
         >
           {isPlaying ? <Pause size={18} /> : <Play size={18} />}
         </button>
         <button
           type="button"
-          title="Avanti 1h"
-          onClick={() => setTimeOffset(Math.min(MAX_H, Math.round(timeOffset) + 1))}
+          title={fine ? 'Avanti 10 minuti' : 'Avanti 1h'}
+          onClick={() => setTimeOffset(snap(timeOffset + jump))}
           className="touch rounded-md hover:bg-raised text-fog hover:text-paper p-1.5"
         >
           <SkipForward size={16} />
@@ -118,33 +167,46 @@ export default function WeatherTimeline() {
             </div>
           </div>
         </div>
-        {/* Tick labels */}
-        <div className="absolute inset-x-0 bottom-0 flex justify-between text-[calc(9px*var(--fs))] text-fog-dim">
-          {TICKS.map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => setTimeOffset(t)}
-              className={`hover:text-phos ${t === 0 ? 'text-phos font-bold' : ''}`}
-            >
-              {fmtLabel(t)}
-            </button>
-          ))}
-        </div>
+        {/* Etichette: ognuna sotto la sua ora */}
+        {ticks.map((t) => (
+          <span
+            key={t}
+            className={`absolute bottom-0 whitespace-nowrap text-[calc(9px*var(--fs))] ${t === 0 ? 'font-bold text-phos' : 'text-fog-dim'}`}
+            style={{ left: `${pct(t)}%`, transform: `translateX(${t === min ? '0' : t === max ? '-100%' : '-50%'})` }}
+          >
+            {fmtLabel(t)}
+          </span>
+        ))}
         {/* Hidden range for accessibility / drag */}
         <input
           type="range"
-          min={MIN_H}
-          max={MAX_H}
-          step={0.5}
-          value={timeOffset}
-          onChange={(e) => setTimeOffset(Number(e.target.value))}
+          aria-label="Ora da guardare"
+          min={min}
+          max={max}
+          step={step}
+          value={Math.max(min, Math.min(max, timeOffset))}
+          // Vicino ad ORA si aggancia: tornarci col dito è facile
+          onChange={(e) => {
+            const h = Number(e.target.value)
+            setTimeOffset(Math.abs(h) < step * 0.75 ? 0 : h)
+          }}
           className="absolute inset-0 w-full opacity-0 cursor-pointer"
         />
       </div>
 
+      {rainOn && (
+        <button
+          type="button"
+          title={fine ? 'Guarda fino a tre giorni' : 'Guarda le prossime sei ore'}
+          onClick={toggleScale}
+          className="touch flex-none whitespace-nowrap rounded-md border border-phos/50 bg-phos/15 px-2 py-1.5 text-[calc(10px*var(--fs))] font-bold text-phos"
+        >
+          {fine ? '3 GIORNI' : '6 ORE'}
+        </button>
+      )}
+
       {/* Play speed */}
-      <div className="flex items-center gap-1">
+      {!fine && <div className="flex items-center gap-1">
         {[3, 6, 12].map((s) => (
           <button
             key={s}
@@ -159,7 +221,8 @@ export default function WeatherTimeline() {
             {s}×
           </button>
         ))}
-      </div>
+      </div>}
+    </div>
     </div>
   )
 }

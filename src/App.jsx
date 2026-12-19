@@ -36,7 +36,6 @@ import useWindField from './hooks/useWindField.js'
 import useAIS from './hooks/useAIS.js'
 import useAutopilot from './hooks/useAutopilot.js'
 import useTrack from './hooks/useTrack.js'
-import useRainRadar from './hooks/useRainRadar.js'
 import useGrib from './hooks/useGrib.js'
 import { routeForecastBounds } from './routing/isochroneEngine.js'
 import useWeatherRouting from './hooks/useWeatherRouting.js'
@@ -274,13 +273,13 @@ export default function App() {
   const geo = useMemo(() => boatGeo(phoneGeo, sk.data, signalK.useGps), [geoKey])
   const depthLive = liveDepth(sk.data, boat)
 
-  // Cursore nascosto (vento e correnti spenti): si torna all'ora attuale
+  // Cursore nascosto (vento, correnti e pioggia spenti): si torna all'ora attuale
   useEffect(() => {
-    if (windLayerOn || layers.current) return
+    if (windLayerOn || layers.current || rainLayerOn) return
     const st = useAppStore.getState()
     if (st.isPlaying) st.setIsPlaying(false)
     if (st.timeOffset !== 0) st.setTimeOffset(0)
-  }, [windLayerOn, layers.current])
+  }, [windLayerOn, layers.current, rainLayerOn])
 
   // Wake lock
   useEffect(() => {
@@ -341,7 +340,6 @@ export default function App() {
     currentPoints: currentField?.grid?.length || 0,
     updatedAt: grib?.updatedAt,
   }
-  const rainTileUrl = useRainRadar(rainLayerOn)
   const { vessels: aisVessels, status: aisOwnStatus } = useAIS({
     mode: aisMode,
     wsUrl,
@@ -688,7 +686,6 @@ export default function App() {
             hourly={weather.hourly}
             baro={baro}
             raceRoute={raceIdeal.route}
-            rainTileUrl={rainTileUrl}
             vessels={vessels}
             depthLive={depthLive}
             anchorages={anchorages}
@@ -862,8 +859,8 @@ export default function App() {
           )}
         </div>
 
-        {/* Cursore del tempo: serve solo a frecce del vento e correnti */}
-        {(windLayerOn || layers.current) && <WeatherTimeline />}
+        {/* Cursore del tempo: frecce del vento, correnti e pioggia */}
+        {(windLayerOn || layers.current || rainLayerOn) && <WeatherTimeline />}
 
         {/* RIGHT drawer */}
         {activeDrawer && activeDrawer !== 'layers' && (
