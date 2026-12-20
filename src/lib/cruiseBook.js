@@ -562,7 +562,7 @@ function tripPages(t, dayNumber, marks) {
 }
 
 /** Il libro pronto da disegnare: { name, pages: [fn], cover, noCoast } */
-export async function planBook(cruise, saved, { marks = [], boatName = '' }) {
+export async function planBook(cruise, saved, { marks = [], boatName = '', boatPhoto = '' }) {
   const list = cruiseTrips(cruise, saved)
   const trips = []
   for (const s of list) {
@@ -572,7 +572,9 @@ export async function planBook(cruise, saved, { marks = [], boatName = '' }) {
   }
   if (!trips.length) throw new Error('In questi giorni non ci sono navigazioni')
   const photos = trips.flatMap((t) => sortPhotos(t.diary?.photos))
-  const cover = photos.some((p) => p.id === cruise.cover) ? cruise.cover : photos.find((p) => p.h > p.w)?.id ?? photos[0]?.id ?? null
+  // In copertina: la foto scelta per questa crociera, se no la barca, se no una della crociera
+  const boat = boatPhoto && (await getPhoto(boatPhoto).catch(() => null)) ? boatPhoto : null
+  const cover = photos.some((p) => p.id === cruise.cover) ? cruise.cover : boat ?? photos.find((p) => p.h > p.w)?.id ?? photos[0]?.id ?? null
   const days = [...new Set(trips.map((t) => dayOf(t.start)))]
   const body = [...introPages(cruise), ...routePages(trips), ...trips.flatMap((t) => tripPages(t, dayNumber(days[0], dayOf(t.start)), marks))]
   return { name: cruiseName(cruise), cover, pages: [coverPage(cruise, trips, boatName, cover), ...body] }

@@ -166,6 +166,8 @@ export const useAppStore = create(
         // Identità della barca, nella posizione copiata (COPIA): si scrivono
         // nelle impostazioni e restano sul dispositivo, non nel codice
         vesselName: 'Best Shot',
+        // Foto della barca (archivio foto): copertina dei libri di crociera
+        coverPhoto: '',
         callSign: '',
         mmsi: '',
         type: 'dufour-41-classic',

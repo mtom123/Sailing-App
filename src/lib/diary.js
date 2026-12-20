@@ -18,12 +18,14 @@ import { sampleWind } from '../routing/isochroneEngine.js'
  * (track.wxLog), dai dati che l'app ha già; quello che manca, e le tracce di
  * prima, si chiede dopo a Open-Meteo. logDone: non c'è altro da chiedere.
  * logV: versione del registro; i registri più vecchi si completano una volta.
+ * src 'logbook': importato dall'app Logbook (logbookImport.js).
  */
 export const LOG_V = 2
 
 const NEAR_MARK_M = 400
 const NEAR_ANCHORAGE_M = 1200
-const WX_MAX_AGE_MS = 85 * 86400000 // Open-Meteo tiene circa tre mesi
+const RECENT_MS = 80 * 86400000 // le previsioni di Open-Meteo: circa tre mesi, poi l'archivio
+const ARCHIVE_FROM = Date.UTC(2022, 0, 1) // archivio delle previsioni di Open-Meteo
 const TIMEOUT_MS = 12000
 
 const getJson = async (url) => {
@@ -36,6 +38,25 @@ const getJson = async (url) => {
     return await r.json()
   } finally {
     clearTimeout(timer)
+  }
+}
+
+// OpenStreetMap (Nominatim) vuole al massimo una richiesta al secondo, da
+// tutta l'app: si mettono in fila. Se rifiuta, dieci minuti di pausa
+const NOMINATIM_GAP_MS = 1200
+const NOMINATIM_PAUSE_MS = 10 * 60000
+let nominatimNext = 0
+let nominatimPause = 0
+async function nominatim(url) {
+  if (Date.now() < nominatimPause) throw new Error('OpenStreetMap in pausa')
+  const wait = nominatimNext - Date.now()
+  nominatimNext = Math.max(Date.now(), nominatimNext) + NOMINATIM_GAP_MS
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait))
+  try {
+    return await getJson(url)
+  } catch (e) {
+    if (navigator.onLine) nominatimPause = Date.now() + NOMINATIM_PAUSE_MS
+    throw e
   }
 }
 
@@ -55,9 +76,13 @@ export async function placeName(lat, lon, marks = []) {
   const known = nearest(marks, NEAR_MARK_M) || nearest(ANCHORAGES, NEAR_ANCHORAGE_M)
   if (known) return known
   const q = new URLSearchParams({ lat: lat.toFixed(4), lon: lon.toFixed(4), format: 'jsonv2', zoom: '13', 'accept-language': 'it' })
-  const d = await getJson(`https://nominatim.openstreetmap.org/reverse?${q}`)
+  const d = await nominatim(`https://nominatim.openstreetmap.org/reverse?${q}`)
   const a = d?.address
-  return a ? a.city || a.town || a.village || a.municipality || d.name || '' : ''
+  if (!a) return ''
+  const local = a.city || a.town || a.village || a.municipality || a.hamlet || a.suburb
+  if (local) return local
+  // In mare OpenStreetMap risponde con il paese o la regione: non è un posto
+  return ['country', 'state', 'region', 'province', 'county'].includes(d.addresstype) ? '' : d.name || ''
 }
 
 // ---------------------------------------------------- meteo lungo la rotta
@@ -116,7 +141,7 @@ export function liveSample(lat, lon, t, { grib, boatWind, pressure } = {}) {
 }
 
 // Ore e posizioni del registro: ogni mezz'ora, più rade se è lunga, e l'arrivo
-function logTargets(segments) {
+export function logTargets(segments) {
   const pts = segments.flat()
   if (!pts.length) return []
   const t0 = pts[0][2]
@@ -143,7 +168,8 @@ async function fetchLog(targets) {
     timeformat: 'unixtime',
   }
   const [air, sea] = await Promise.all([
-    getJson(`https://api.open-meteo.com/v1/forecast?${new URLSearchParams({ ...base, hourly: 'wind_speed_10m,wind_gusts_10m,wind_direction_10m,pressure_msl,temperature_2m,relative_humidity_2m,visibility,cloud_cover', wind_speed_unit: 'kn' })}`),
+    // Oltre i tre mesi le previsioni stanno nell'archivio (stesse variabili); il mare c'è sempre
+    getJson(`https://${Date.now() - targets[0].t > RECENT_MS ? 'historical-forecast-api' : 'api'}.open-meteo.com/v1/forecast?${new URLSearchParams({ ...base, hourly: 'wind_speed_10m,wind_gusts_10m,wind_direction_10m,pressure_msl,temperature_2m,relative_humidity_2m,visibility,cloud_cover', wind_speed_unit: 'kn' })}`),
     getJson(`https://marine-api.open-meteo.com/v1/marine?${new URLSearchParams({ ...base, hourly: 'wave_height,wave_direction,wave_period,ocean_current_velocity,ocean_current_direction' })}`),
   ])
   const list = (x) => (Array.isArray(x) ? x : [x])
@@ -205,11 +231,15 @@ async function weatherLog(track) {
   const prev = track.diary?.log || []
   const targets = logTargets(track.segments)
   const near = (list, p, ok) => list.find((s) => Math.abs(s.t - p.t) <= LOG_EVERY_MS / 2 && ok(s))
-  const own = (p) => near(live, p, (s) => s.wind != null && s.wave != null) || near(prev, p, (s) => s.wind != null || s.wave != null)
-  const holes = targets.filter((p) => own(p)?.temp === undefined)
+  const own = (p) => near(live, p, (s) => s.wind != null && s.wave != null) || near(prev, p, (s) => s.wind != null || s.wave != null || s.src === 'logbook')
+  // Da chiedere: dove manca, dove manca l'aria, e dove il Logbook non aveva vento o mare
+  const holes = targets.filter((p) => {
+    const s = own(p)
+    return !s || s.temp === undefined || (s.src === 'logbook' && (s.wind == null || s.wave === undefined))
+  })
   let got = new Map()
   let done = true
-  if (holes.length && Date.now() - track.start <= WX_MAX_AGE_MS) {
+  if (holes.length && track.start >= ARCHIVE_FROM) {
     try {
       got = new Map((await fetchLog(holes)).map((s) => [s.t, s]))
     } catch {
@@ -220,7 +250,11 @@ async function weatherLog(track) {
     const s = own(p)
     const f = got.get(p.t)
     let out
-    if (s) out = f ? { ...s, ...airOf(f) } : s
+    if (s?.src === 'logbook' && f) {
+      // Quello che il Logbook aveva resta; il resto dalla previsione
+      const kept = Object.fromEntries(Object.entries(s).filter(([, v]) => v != null))
+      out = { ...f, ...kept, src: s.wind != null ? 'logbook' : 'prev' }
+    } else if (s) out = f ? { ...s, ...airOf(f) } : s
     else if (f) {
       // Il vento misurato a bordo resta anche dove mancava il mare
       const b = near(live, p, (x) => x.src === 'bordo')
@@ -325,11 +359,11 @@ export async function missingDiary(track, marks) {
       complete = false
     }
   }
-  await tryPut('from', () => placeName(a[0], a[1], marks))
+  // Se OpenStreetMap non ha un nome, quello scritto dal Logbook (importate)
+  await tryPut('from', async () => (await placeName(a[0], a[1], marks)) || d.fromHint || '')
   await tryPut('to', async () => {
     if (haversine(a[0], a[1], b[0], b[1]) < 500 && (patch.from ?? d.from) !== undefined) return patch.from ?? d.from
-    await new Promise((r) => setTimeout(r, 1100)) // Nominatim: una richiesta al secondo
-    return placeName(b[0], b[1], marks)
+    return (await placeName(b[0], b[1], marks)) || d.toHint || ''
   })
   if (!d.logDone || d.logV !== LOG_V) {
     const { log, done } = await weatherLog(track)

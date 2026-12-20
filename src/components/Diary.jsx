@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { BookOpen, Camera, ChevronLeft, ChevronRight, Download, Eye, EyeOff, Map as MapIcon, Trash2 } from 'lucide-react'
+import { BookOpen, Camera, ChevronLeft, ChevronRight, Download, Eye, EyeOff, FileUp, Map as MapIcon, Trash2 } from 'lucide-react'
 import { cardinal } from '../lib/geo.js'
 import { LOG_V, missingDiary, okta, trendSign, tripTitle, visText, weatherText } from '../lib/diary.js'
 import { downloadFile, trackToGPX } from '../lib/route.js'
@@ -7,6 +7,7 @@ import { getTrack } from '../lib/trackStore.js'
 import { fmtDuration } from '../lib/trackStats.js'
 import { cruiseDates, cruiseName, cruiseTrips, engineHours, engineReading, suggestCruise } from '../lib/cruise.js'
 import DiaryPhotos from './DiaryPhotos.jsx'
+import { importLogbook } from '../lib/logbookImport.js'
 import { useAppStore } from '../store/useAppStore.js'
 
 /*
@@ -173,7 +174,7 @@ function WeatherLog({ log }) {
         ))}
       </table>
       <div className="pt-1 text-[calc(9px*var(--fs))] leading-snug text-fog">
-        Barca: rotta e velocità dalla traccia. {log.some((s) => s.src === 'bordo') ? '* vento misurato a bordo, il resto dalle previsioni' : 'Meteo dalle previsioni'} nel punto dove eri. Vento (raffiche) e onda: da dove vengono; corrente: verso dove va. Tendenza: + in aumento, = stazionaria, − in calo.
+        Barca: rotta e velocità dalla traccia. {log.some((s) => s.src === 'bordo') ? '* vento misurato a bordo, il resto dalle previsioni' : log.some((s) => s.src === 'logbook') ? 'Vento, nuvole, aria e pressione dal Logbook dove c’erano, il resto dalle previsioni' : 'Meteo dalle previsioni'} nel punto dove eri. Vento (raffiche) e onda: da dove vengono; corrente: verso dove va. Tendenza: + in aumento, = stazionaria, − in calo.
       </div>
     </>
   )
@@ -221,7 +222,22 @@ function Trip({ t, track, filling, onBack, onMap, back }) {
             {filling === t.id ? 'Lo sto cercando…' : d.logDone ? 'Non disponibile per questa navigazione.' : 'Non ancora arrivato: si completa da solo quando c’è rete.'}
           </div>
         )}
+        {d.log?.length > 0 && !d.logDone && d.log.some((s) => s.src === 'logbook') && (
+          <div className="pt-1 text-[calc(9px*var(--fs))] text-fog">{filling === t.id ? 'Completo onde e meteo…' : 'Onde e meteo che mancano arrivano da soli quando c’è rete.'}</div>
+        )}
       </div>
+      {d.events?.length > 0 && (
+        <div>
+          <div className="label pb-1">Annotazioni del Logbook</div>
+          <div className="border border-line bg-panel px-2 py-1 text-[calc(10.5px*var(--fs))] leading-relaxed text-paper">
+            {d.events.map((e) => (
+              <div key={e.t}>
+                <span className="tabular-nums text-fog">{hhmm(e.t)}</span> {e.text}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-1.5">
         <Field key={`${t.id}f`} label="Da" value={d.from} onSave={save('from')} placeholder={filling === t.id ? 'Cerco…' : ''} />
         <Field key={`${t.id}t`} label="A" value={d.to} onSave={save('to')} placeholder={filling === t.id ? 'Cerco…' : ''} />
@@ -252,6 +268,45 @@ function Trip({ t, track, filling, onBack, onMap, back }) {
           </button>
         )}
       </div>
+    </div>
+  )
+}
+
+// Navigazioni dal CSV dell'app Logbook
+function LogbookImport({ track }) {
+  const ref = useRef(null)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState(null)
+  const pick = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    setBusy(true)
+    setMsg(null)
+    try {
+      const n = await importLogbook(file)
+      await track.reload()
+      setMsg(
+        [
+          n.added ? `${n.added} ${n.added === 1 ? 'navigazione importata' : 'navigazioni importate'}` : 'Nessuna navigazione nuova',
+          n.already && `${n.already} c’${n.already === 1 ? 'era' : 'erano'} già`,
+          n.short && `${n.short} troppo ${n.short === 1 ? 'corta' : 'corte'}, ${n.short === 1 ? 'saltata' : 'saltate'}`,
+        ]
+          .filter(Boolean)
+          .join(' · ') + (n.added ? '. Luoghi, onde e meteo si completano da soli con il diario aperto e la rete: qualche secondo per navigazione.' : '.')
+      )
+    } catch (err) {
+      setMsg(err.message || 'File non letto')
+    }
+    setBusy(false)
+  }
+  return (
+    <div className="pt-4">
+      <button type="button" disabled={busy} onClick={() => ref.current?.click()} className={`${btn} w-full border-line text-fog disabled:opacity-50`}>
+        <FileUp size={15} /> {busy ? 'IMPORTO…' : 'IMPORTA DA LOGBOOK (CSV)'}
+      </button>
+      <input ref={ref} type="file" accept=".csv,text/csv,text/comma-separated-values,text/plain" onChange={pick} className="hidden" aria-label="File CSV di Logbook" />
+      {msg && <div className="pt-1 text-[calc(10px*var(--fs))] leading-snug text-phos">{msg}</div>}
     </div>
   )
 }
@@ -366,6 +421,7 @@ export default function Diary({ track, openId, onOpen }) {
           </div>
         )
       })}
+      <LogbookImport track={track} />
     </div>
   )
 }

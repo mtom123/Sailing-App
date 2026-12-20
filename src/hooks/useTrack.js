@@ -218,6 +218,9 @@ export default function useTrack(geo, { auto = false, sampleWx } = {}) {
     await deleteTrack(CURRENT).catch(() => {})
   }
 
+  // Dopo un'importazione: l'elenco si rilegge dall'archivio
+  const reload = async () => setSaved(await listTracks().catch(() => []))
+
   const remove = async (id) => {
     const photos = (saved.find((t) => t.id === id)?.diary?.photos || []).map((p) => p.id)
     if (photos.length) await deletePhotos(photos).catch(() => {})
@@ -277,6 +280,7 @@ export default function useTrack(geo, { auto = false, sampleWx } = {}) {
     discard,
     remove,
     updateDiary,
+    reload,
     toggleShown,
     showOnly,
     lastSavedId,

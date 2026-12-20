@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { BookOpen, ChevronLeft, ChevronRight, Share, Trash2, X } from 'lucide-react'
+import { BookOpen, Camera, ChevronLeft, ChevronRight, Share, Trash2, X } from 'lucide-react'
 import { Field } from './Diary.jsx'
 import DiaryPhotos from './DiaryPhotos.jsx'
 import { bookPdf, drawPage, planBook } from '../lib/cruiseBook.js'
 import { cruiseDates, cruiseName, cruiseTotals, cruiseTrips } from '../lib/cruise.js'
 import { tripTitle } from '../lib/diary.js'
 import { shareFile } from '../lib/route.js'
+import { addDiaryPhoto, photoThumb } from '../lib/markPhotos.js'
+import { deletePhotos } from '../lib/markStore.js'
 import { useAppStore } from '../store/useAppStore.js'
 
 /*
@@ -29,6 +31,7 @@ function DateField({ label, value, min, max, onChange }) {
 function Preview({ cruise, track, onClose }) {
   const marks = useAppStore((s) => s.marks)
   const boatName = useAppStore((s) => s.boat.vesselName)
+  const boatPhoto = useAppStore((s) => s.boat.coverPhoto)
   const [book, setBook] = useState(null)
   const [error, setError] = useState(null)
   const [page, setPage] = useState(0)
@@ -42,7 +45,7 @@ function Preview({ cruise, track, onClose }) {
 
   useEffect(() => {
     alive.current = true
-    planBook(cruise, track.saved, { marks, boatName })
+    planBook(cruise, track.saved, { marks, boatName, boatPhoto })
       .then((b) => alive.current && setBook(b))
       .catch((e) => alive.current && setError(e.message))
     return () => {
@@ -133,6 +136,82 @@ function Preview({ cruise, track, onClose }) {
   )
 }
 
+// La foto della barca: in copertina di ogni libro, se per la crociera non se ne sceglie un'altra
+function BoatCover({ chosen }) {
+  const id = useAppStore((s) => s.boat.coverPhoto)
+  const setBoat = useAppStore((s) => s.setBoat)
+  const fileRef = useRef(null)
+  const [url, setUrl] = useState(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    let alive = true
+    let made = null
+    setUrl(null)
+    if (id)
+      photoThumb(id)
+        .then((blob) => {
+          if (!alive || !blob) return
+          made = URL.createObjectURL(blob)
+          setUrl(made)
+        })
+        .catch(() => {})
+    return () => {
+      alive = false
+      if (made) URL.revokeObjectURL(made)
+    }
+  }, [id])
+  const pick = async (e) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    setBusy(true)
+    try {
+      // Più grande delle altre: riempie tutta la pagina
+      const p = await addDiaryPhoto(file, {}, 2600)
+      const old = useAppStore.getState().boat.coverPhoto
+      setBoat({ coverPhoto: p.id })
+      if (old) deletePhotos([old]).catch(() => {})
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div>
+      <div className="label pb-1">Copertina</div>
+      <div className="flex items-center gap-2.5">
+        <button type="button" onClick={() => fileRef.current?.click()} disabled={busy} className="touch flex h-[84px] w-[60px] flex-none items-center justify-center overflow-hidden border border-line bg-surface text-fog" aria-label="Scegli la foto della barca">
+          {url ? <img src={url} alt="Foto della barca" className="h-full w-full object-cover" /> : <Camera size={20} />}
+        </button>
+        <div className="min-w-0 flex-1 text-[calc(10px*var(--fs))] leading-snug text-fog">
+          {chosen
+            ? 'Questo libro ha in copertina una foto della crociera: toccala di nuovo, tra le foto, per rimettere la barca.'
+            : id
+            ? 'La foto della barca va in copertina di ogni libro. Per questa crociera puoi sceglierne un’altra tra le foto.'
+            : 'Scegli una foto della barca, verticale se puoi: andrà in copertina di ogni libro.'}
+          <div className="flex gap-1.5 pt-1.5">
+            <button type="button" disabled={busy} onClick={() => fileRef.current?.click()} className="touch border border-phos px-2.5 py-1.5 text-[calc(10px*var(--fs))] font-bold tracking-widest text-phos disabled:opacity-50">
+              {busy ? 'SALVO…' : id ? 'CAMBIA FOTO DELLA BARCA' : 'FOTO DELLA BARCA'}
+            </button>
+            {id && !busy && (
+              <button
+                type="button"
+                onClick={() => {
+                  setBoat({ coverPhoto: '' })
+                  deletePhotos([id]).catch(() => {})
+                }}
+                className="touch border border-line px-2.5 py-1.5 text-[calc(10px*var(--fs))] font-bold tracking-widest text-danger"
+              >
+                TOGLI
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+      <input ref={fileRef} type="file" accept="image/*" onChange={pick} className="hidden" aria-label="Foto della barca" />
+    </div>
+  )
+}
+
 export default function Cruise({ cruise, track, onTrip }) {
   const saveCruise = useAppStore((s) => s.saveCruise)
   const deleteCruise = useAppStore((s) => s.deleteCruise)
@@ -168,6 +247,7 @@ export default function Cruise({ cruise, track, onTrip }) {
         <DateField label="Dal" value={cruise.from} max={cruise.to} onChange={(from) => save({ from, ...(from > cruise.to ? { to: from } : {}) })} />
         <DateField label="Al" value={cruise.to} min={cruise.from} onChange={(to) => save({ to, ...(to < cruise.from ? { from: to } : {}) })} />
       </div>
+      <BoatCover chosen={trips.some((t) => t.diary?.photos?.some((p) => p.id === cruise.cover))} />
       <Field label="Introduzione" value={cruise.intro} onSave={(intro) => save({ intro })} multiline placeholder="Chi c'era, da dove siete partiti, che cosa vi aspettavate…" />
       <DiaryPhotos track={track} trips={trips} cover={cruise.cover} onCover={(cover) => save({ cover: cruise.cover === cover ? null : cover })} />
       <div className="text-[calc(10px*var(--fs))] leading-snug text-fog">

@@ -62,9 +62,9 @@ export function photoThumb(id) {
 export const photoSource = (file) => `${file.name}|${file.size}`
 
 /** Salva una foto del diario: { id, w, h, src, at, lat, lon } (cruise.js) */
-export async function addDiaryPhoto(file, info) {
+export async function addDiaryPhoto(file, info, side = DIARY_SIDE) {
   const id = newId()
-  const { blob, w, h } = await shrink(file, DIARY_SIDE)
+  const { blob, w, h } = await shrink(file, side)
   await putPhoto({ id, blob })
   return { id, w, h, src: photoSource(file), ...(info ?? (await photoInfo(file))) }
 }
