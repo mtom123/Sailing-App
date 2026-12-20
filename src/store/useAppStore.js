@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import { useShallow } from 'zustand/react/shallow'
 import { BAND_DEFAULTS } from '../lib/coastBand.js'
 import { EMPTY_COURSE } from '../lib/race.js'
 import { DEFAULT_DEPTH_ZONES } from '../lib/isobaths.js'
@@ -23,6 +24,23 @@ function saveAnchorTrail(t) {
   } catch {
     // spazio pieno o archiviazione non disponibile: la traccia resta in memoria
   }
+}
+
+// Si salva solo se è cambiato qualcosa da salvare: il cursore del tempo in PLAY
+// riscriveva tutto (rotte comprese) a ogni fotogramma
+let lastSaved = null
+const storage = {
+  getItem: (name) => JSON.parse(localStorage.getItem(name)),
+  setItem: (name, value) => {
+    const { state } = value
+    if (lastSaved && Object.keys(state).every((k) => state[k] === lastSaved[k])) return
+    localStorage.setItem(name, JSON.stringify(value))
+    lastSaved = state // solo se la scrittura è riuscita
+  },
+  removeItem: (name) => {
+    lastSaved = null
+    localStorage.removeItem(name)
+  },
 }
 
 /**
@@ -119,7 +137,7 @@ export const useAppStore = create(
       setTimeOffset: (timeOffset) => set({ timeOffset }),
       isPlaying: false,
       setIsPlaying: (isPlaying) => set({ isPlaying }),
-      playSpeed: 6, // ore per secondo
+      playSpeed: 2, // ore per secondo
       setPlaySpeed: (playSpeed) => set({ playSpeed }),
       // Pioggia: cosa si sta guardando (rainLayer.js) e cursore fine (6 ore) o a tre giorni
       rainInfo: null,
@@ -332,6 +350,7 @@ export const useAppStore = create(
     }),
     {
       name: 'timone.v2',
+      storage,
       // I campi nuovi (livelli, dati barca) prendono il default anche se c'è uno stato salvato
       merge: (persisted, current) => ({
         ...current,
@@ -376,6 +395,12 @@ export const useAppStore = create(
     }
   )
 )
+
+/**
+ * Solo i campi chiesti: chi legge tutto lo stato con useAppStore() si ridisegna
+ * a ogni movimento del cursore del tempo. useAppFields('layers', 'boat')
+ */
+export const useAppFields = (...keys) => useAppStore(useShallow((s) => Object.fromEntries(keys.map((k) => [k, s[k]]))))
 
 // Le zone inserite a mano valgono per allarmi e rotte (protectedAreas.js)
 setUserZones(useAppStore.getState().userZones)

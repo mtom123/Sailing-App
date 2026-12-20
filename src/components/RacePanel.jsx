@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Flag, MapPin, Move, Trash2 } from 'lucide-react'
-import { useAppStore } from '../store/useAppStore.js'
+import { useAppFields, useAppStore } from '../store/useAppStore.js'
 import { cardinal, formatCoord, formatDeg, metersToNm } from '../lib/geo.js'
 import { EMPTY_COURSE, addCourseMark, beforeStart, coursePoints, parseCoord, racePlan, raceStats, removeCoursePoint, setCourseStart, setStartTime, startTimeOf, timerShown } from '../lib/race.js'
 import { armAudio } from '../lib/alarm.js'
@@ -185,7 +185,7 @@ function CourseRow({ point, index, next, onTarget, onMove, onRemove }) {
 }
 
 export default function RacePanel({ geo, ideal }) {
-  const { raceCourse, setRaceCourse, setRouteEditing } = useAppStore()
+  const { raceCourse, setRaceCourse, setRouteEditing } = useAppFields('raceCourse', 'setRaceCourse', 'setRouteEditing')
   const [latText, setLatText] = useState('')
   const [lonText, setLonText] = useState('')
   const [error, setError] = useState(null)

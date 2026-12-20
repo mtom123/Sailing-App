@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Circle, Pause, Play, Square } from 'lucide-react'
 import Diary from './Diary.jsx'
-import { useAppStore } from '../store/useAppStore.js'
+import { useAppFields, useAppStore } from '../store/useAppStore.js'
 import { fmtDuration } from '../lib/trackStats.js'
 
 /*
@@ -26,7 +26,7 @@ const btn = 'flex flex-1 items-center justify-center gap-1.5 border py-3 text-[c
 
 export default function TrackPanel({ track, gpsOk }) {
   const { status, current, stats, wakeLock, lastSavedId } = track
-  const { autoTrack, setAutoTrack, diaryId, setDiaryId } = useAppStore()
+  const { autoTrack, setAutoTrack, diaryId, setDiaryId } = useAppFields('autoTrack', 'setAutoTrack', 'diaryId', 'setDiaryId')
   const [confirm, setConfirm] = useState(null) // 'discard'
   const [, tick] = useState(0)
 

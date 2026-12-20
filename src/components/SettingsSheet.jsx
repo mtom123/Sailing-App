@@ -1,6 +1,6 @@
 import { Radio, Ship, Wifi, X, Sailboat, Gauge, Activity, Upload, FileText, Trash, Type, Cable, Layers, Plus, Anchor, Hand, Phone } from 'lucide-react'
 import { useState, useEffect, useRef } from 'react'
-import { useAppStore } from '../store/useAppStore.js'
+import { useAppFields, useAppStore } from '../store/useAppStore.js'
 import { BOAT_LIBRARY, registerCustomPolar, listAvailablePolars } from '../routing/polarSolver.js'
 import { parsePolarFile, saveCustomPolar, listCustomPolars } from '../lib/polarParser.js'
 import PolarViewer from './PolarViewer.jsx'
@@ -350,7 +350,7 @@ export default function SettingsSheet({
   windAlarm,
   weatherError,
 }) {
-  const { boat, setBoat, coastBand, setCoastBand, textScale, setTextScale } = useAppStore()
+  const { boat, setBoat, coastBand, setCoastBand, textScale, setTextScale } = useAppFields('boat', 'setBoat', 'coastBand', 'setCoastBand', 'textScale', 'setTextScale')
   const [customPolars, setCustomPolars] = useState([])
   const [showPolar, setShowPolar] = useState(false)
   const [uploadStatus, setUploadStatus] = useState(null)

@@ -1,4 +1,5 @@
 import { CELL, rainMotion } from './rainRadar.js'
+import { storeGet, storePut, storeTrim } from './tileStore.js'
 
 /*
  * Pioggia prevista, ora per ora fino a tre giorni: modello ICON-EU del
@@ -15,6 +16,10 @@ import { CELL, rainMotion } from './rainRadar.js'
  * La corsa del modello (REFERENCE_TIME) va sempre detta: senza, il server dà la
  * più vecchia che ha, di un giorno e mezzo prima (19/12/2026: mappa uguale a
  * quella ufficiale al 98% con la corsa giusta, al 50% senza).
+ *
+ * Il server va a momenti: la stessa ora in 0,2 secondi o in 12 (20/12/2026).
+ * Perciò le ore scaricate restano sul dispositivo: riaprendo si vedono subito,
+ * anche senza rete, e si richiedono solo quando esce una corsa nuova.
  */
 
 const WCS = 'https://maps.dwd.de/geoserver/dwd/wcs'
@@ -26,7 +31,10 @@ const KEEP_MS = 2 * HOUR
 const RUN_EVERY = 6 * HOUR // corse alle 00, 06, 12 e 18 UTC, pronte dopo 3-5 ore
 const RUN_CHECK_MS = 20 * 60000
 const RETRY_MS = 8000 // dopo un errore; ogni richiesta ha già un secondo tentativo
-const MAX_FIELDS = 110 // tre giorni e un po'
+const MAX_FIELDS = 160 // tre giorni, su due zone
+const SNAP = 4 // gradi: spostando la carta di poco la zona è la stessa, già scaricata
+const SAVED_MAX = 400 // ore tenute sul dispositivo, ~20 KB l'una
+const SAVED_OLD_MS = 36 * HOUR // corse più vecchie non si mostrano
 
 // Compressi pesano 13 volte meno (tre giorni: 1 MB invece di 12). Safari li
 // apre dalla 16.4; prima si chiedono interi
@@ -86,15 +94,16 @@ export async function readFloatTiff(buf) {
   return { width, height, values, west: tie[3] - tie[0] * sx, north: tie[4] + tie[1] * sy, dx: sx, dy: sy }
 }
 
-const fields = new Map() // "zona|ora" → { at, promise, field }
+const fields = new Map() // "zona|ora" → { at, promise, field, run, absent }
+const keyOf = (box, endMs) => `${box.west},${box.south},${box.east},${box.north}|${endMs}`
 
-/** Riquadro in gradi interi che contiene la zona, dentro il modello; null se è fuori. */
+/** Riquadro a passi di 4 gradi che contiene la zona, dentro il modello; null se è fuori. */
 export function modelBox({ west, south, east, north }) {
   const b = {
-    west: Math.max(DOMAIN.west, Math.floor(west)),
-    south: Math.max(DOMAIN.south, Math.floor(south)),
-    east: Math.min(DOMAIN.east, Math.ceil(east)),
-    north: Math.min(DOMAIN.north, Math.ceil(north)),
+    west: Math.max(DOMAIN.west, Math.floor(west / SNAP) * SNAP),
+    south: Math.max(DOMAIN.south, Math.floor(south / SNAP) * SNAP),
+    east: Math.min(DOMAIN.east, Math.ceil(east / SNAP) * SNAP),
+    north: Math.min(DOMAIN.north, Math.ceil(north / SNAP) * SNAP),
   }
   return b.east - b.west >= 1 && b.north - b.south >= 1 ? b : null
 }
@@ -128,10 +137,17 @@ function latestRun(box) {
     const probe = { west: box.west, east: box.west + 1, south: box.south, north: box.south + 1 }
     const end = Math.ceil(Date.now() / HOUR) * HOUR
     const newest = Math.floor((Date.now() - 2 * HOUR) / RUN_EVERY) * RUN_EVERY
-    for (let k = 0; k < 5; k++) {
+    const ok = (r) => twice(() => request(probe, end, r)).then(isTiff)
+    if (newest === before) return newest
+    // Le due più recenti insieme: la prima spesso non è ancora uscita
+    const second = newest - RUN_EVERY
+    const other = second === before ? Promise.resolve(true) : ok(second)
+    other.catch(() => {})
+    if (await ok(newest)) return newest
+    if (await other) return second
+    for (let k = 2; k < 5; k++) {
       const r = newest - k * RUN_EVERY
-      if (r === before) return r
-      if (isTiff(await twice(() => request(probe, end, r)))) return r
+      if (r === before || (await ok(r))) return r
     }
     return null
   })()
@@ -143,34 +159,67 @@ function latestRun(box) {
 
 /** Campo dell'ora che finisce a `endMs` senza scaricare: undefined se non c'è ancora, null se non è arrivato. */
 export function modelHourReady(box, endMs) {
-  return fields.get(`${box.west},${box.south},${box.east},${box.north}|${endMs}`)?.field
+  return fields.get(keyOf(box, endMs))?.field
 }
 
 /** Il server ha risposto che quell'ora non c'è (oltre la fine del modello). */
 export function modelHourAbsent(box, endMs) {
-  return !!fields.get(`${box.west},${box.south},${box.east},${box.north}|${endMs}`)?.absent
+  return !!fields.get(keyOf(box, endMs))?.absent
 }
+
+/** Le ore già sul dispositivo, pronte subito; poi modelHour chiede quelle nuove. */
+export async function savedHours(box, ends) {
+  await Promise.all(
+    ends.map(async (endMs) => {
+      const key = keyOf(box, endMs)
+      if (fields.get(key)?.field) return
+      try {
+        const hit = await storeGet(`rain:${key}`)
+        const r = Number(hit?.type)
+        if (!r || Date.now() - r > SAVED_OLD_MS) return
+        const field = { ...(await readFloatTiff(hit.blob)), run: r }
+        const now = fields.get(key)
+        if (now?.field) return
+        if (now) Object.assign(now, { field, run: r }) // la richiesta è già partita: intanto si vede questa
+        else fields.set(key, { at: 0, promise: Promise.resolve(field), field, run: r })
+        if (run.value === null || run.value < r) run = { at: 0, promise: null, value: r }
+      } catch {
+        // archivio non disponibile: si scarica
+      }
+    })
+  )
+}
+/** Toglie dal dispositivo le ore più vecchie oltre il tetto. */
+export const trimSavedHours = () => storeTrim('rain', SAVED_MAX).catch(() => {})
 
 /** Campo dell'ora che finisce a `endMs` (ora intera). null se non si scarica. */
 export function modelHour(box, endMs) {
-  const key = `${box.west},${box.south},${box.east},${box.north}|${endMs}`
+  const key = keyOf(box, endMs)
   const hit = fields.get(key)
   if (hit && Date.now() - hit.at < (hit.absent ? RUN_CHECK_MS : hit.field === null ? RETRY_MS : KEEP_MS)) return hit.promise
   // Vista larga (mezza Europa): un punto su due o su quattro basta
   const wide = Math.max(box.east - box.west, box.north - box.south)
-  const extra = wide > 14 ? { scaleFactor: wide > 28 ? '0.25' : '0.5' } : {}
-  // Riprovando resta "non arrivata": il PLAY non si ferma ad aspettarla di nuovo
-  const entry = { at: Date.now(), field: hit?.field === null ? null : undefined, absent: false }
+  const extra = wide > 20 ? { scaleFactor: wide > 32 ? '0.25' : '0.5' } : {}
+  // Intanto resta quello che c'era: il campo della corsa prima, o "non arrivata"
+  const entry = { at: Date.now(), field: hit?.field, run: hit?.run, absent: false }
   // Il modello arriva a 78 ore dalla sua corsa: le ultime dei tre giorni possono
   // non esserci ancora, e il server risponde con un testo. Riprovare non serve
-  const read = (buf) => {
-    if (isTiff(buf)) return readFloatTiff(buf)
-    entry.absent = true
-    return null
+  const load = async () => {
+    const r = await latestRun(box)
+    if (r === null) throw new Error('nessuna corsa')
+    if (entry.field && entry.run >= r) return entry.field
+    const buf = await twice(() => request(box, endMs, r, extra))
+    if (!isTiff(buf)) {
+      entry.absent = !entry.field
+      return entry.field || null
+    }
+    const field = { ...(await readFloatTiff(buf)), run: r }
+    entry.run = r
+    storePut(`rain:${key}`, buf, String(r), 'rain').catch(() => {}) // spazio pieno: resta in memoria
+    return field
   }
-  entry.promise = latestRun(box)
-    .then((r) => (r === null ? Promise.reject(new Error('nessuna corsa')) : twice(() => request(box, endMs, r, extra).then(read))))
-    .catch(() => null)
+  entry.promise = load()
+    .catch(() => entry.field || null)
     .then((f) => (entry.field = f))
   fields.set(key, entry)
   if (fields.size > MAX_FIELDS) fields.delete(fields.keys().next().value)
@@ -226,38 +275,61 @@ export function prepareMotion(a, b) {
 }
 
 const MESH = 8 // maglie tra due punti del movimento: in mezzo si interpola
-// Il campo spostato di `hours` col movimento dato
-function shifted(f, motion, hours) {
+const meshes = new WeakMap() // movimento → maglie all'ora sui punti della rete: uguali per tutta l'ora
+function meshOf(motion, f) {
+  let m = meshes.get(motion)
+  if (m) return m
   const mw = Math.ceil(f.width / MESH) + 1
   const mh = Math.ceil(f.height / MESH) + 1
-  const ux = new Float32Array(mw * mh)
-  const uy = new Float32Array(mw * mh)
+  m = { mw, ux: new Float32Array(mw * mh), uy: new Float32Array(mw * mh) }
   for (let j = 0; j < mh; j++) {
     for (let i = 0; i < mw; i++) {
-      const m = motion.at((i * MESH * CELL) / COARSE, (j * MESH * CELL) / COARSE)
-      ux[j * mw + i] = ((m.vx * COARSE) / CELL) * hours
-      uy[j * mw + i] = ((m.vy * COARSE) / CELL) * hours
+      const at = motion.at((i * MESH * CELL) / COARSE, (j * MESH * CELL) / COARSE)
+      m.ux[j * mw + i] = (at.vx * COARSE) / CELL
+      m.uy[j * mw + i] = (at.vy * COARSE) / CELL
     }
   }
-  const mix = (a, i, tx, ty) => (a[i] * (1 - tx) + a[i + 1] * tx) * (1 - ty) + (a[i + mw] * (1 - tx) + a[i + mw + 1] * tx) * ty
+  meshes.set(motion, m)
+  return m
+}
+
+// Il campo spostato di `hours` col movimento dato
+function shifted(f, motion, hours) {
+  const { mw, ux, uy } = meshOf(motion, f)
   const values = new Float32Array(f.values.length)
+  const v = f.values
+  const w = f.width
+  const maxX = w - 1.001
+  const maxY = f.height - 1.001
+  // Il movimento della riga ai punti della maglia, poi in mezzo si avanza a passi uguali
+  const rx = new Float32Array(mw)
+  const ry = new Float32Array(mw)
   for (let y = 0; y < f.height; y++) {
     const j = Math.floor(y / MESH)
-    for (let x = 0; x < f.width; x++) {
-      const i = Math.floor(x / MESH)
+    const ty = y / MESH - j
+    for (let i = 0; i < mw; i++) {
       const k = j * mw + i
+      rx[i] = (ux[k] + (ux[k + mw] - ux[k]) * ty) * hours
+      ry[i] = (uy[k] + (uy[k + mw] - uy[k]) * ty) * hours
+    }
+    for (let x = 0; x < w; x++) {
+      const i = (x / MESH) | 0
       const tx = x / MESH - i
-      const ty = y / MESH - j
       // Fuori dal campo si prende il bordo: meglio che un buco asciutto
-      const sx = Math.max(0, Math.min(f.width - 1.001, x - mix(ux, k, tx, ty)))
-      const sy = Math.max(0, Math.min(f.height - 1.001, y - mix(uy, k, tx, ty)))
-      const x0 = Math.floor(sx)
-      const y0 = Math.floor(sy)
-      const p = y0 * f.width + x0
+      let sx = x - (rx[i] + (rx[i + 1] - rx[i]) * tx)
+      let sy = y - (ry[i] + (ry[i + 1] - ry[i]) * tx)
+      sx = sx < 0 ? 0 : sx > maxX ? maxX : sx
+      sy = sy < 0 ? 0 : sy > maxY ? maxY : sy
+      const x0 = sx | 0
+      const y0 = sy | 0
+      const p = y0 * w + x0
+      const a = v[p]
+      const b = v[p + 1]
+      const c = v[p + w]
+      const d = v[p + w + 1]
+      if (a === 0 && b === 0 && c === 0 && d === 0) continue
       const fx = sx - x0
-      const fy = sy - y0
-      const v = f.values
-      values[y * f.width + x] = (v[p] * (1 - fx) + v[p + 1] * fx) * (1 - fy) + (v[p + f.width] * (1 - fx) + v[p + f.width + 1] * fx) * fy
+      values[y * w + x] = (a + (b - a) * fx) * (1 - sy + y0) + (c + (d - c) * fx) * (sy - y0)
     }
   }
   return { ...f, values }
@@ -308,6 +380,8 @@ const STEPS = [
 ]
 
 const PALETTE = Uint32Array.from(STEPS, ([, r, g, b, a]) => ((a << 24) | (b << 16) | (g << 8) | r) >>> 0)
+// Colore per ogni mezzo millimetro: le soglie sono tutte multiple di 0,5
+const LEVEL = Uint32Array.from({ length: STEPS[STEPS.length - 1][0] * 2 + 1 }, (_, i) => PALETTE[STEPS.filter(([mm]) => mm <= i / 2).length - 1] ?? 0)
 /**
  * Disegna i campi [{ field, w }] (stessa griglia) su un canvas in Mercatore.
  * lats, lons: coordinate delle righe e delle colonne. Gli indici si calcolano
@@ -338,25 +412,25 @@ export function drawModel(canvas, parts, lats, lons) {
   const ctx = canvas.getContext('2d')
   const img = ctx.createImageData(width, height)
   const out = new Uint32Array(img.data.buffer)
+  const line = new Float32Array(fw) // il campo alla latitudine della riga
+  const top = LEVEL.length - 1
   for (let y = 0; y < height; y++) {
     if (Y.i0[y] < 0) continue
     const row = Y.i0[y] * fw
     const ty = Y.t[y]
+    let max = 0
+    for (let c = 0; c < fw; c++) {
+      const n = v[row + c] + (v[row + fw + c] - v[row + c]) * ty
+      line[c] = n
+      if (n > max) max = n
+    }
+    if (max < MODEL_WET_MM) continue
+    const to = y * width
     for (let x = 0; x < width; x++) {
       const c = X.i0[x]
       if (c < 0) continue
-      const i = row + c
-      const a = v[i]
-      const b = v[i + 1]
-      const e = v[i + fw]
-      const f = v[i + fw + 1]
-      if (a < MODEL_WET_MM && b < MODEL_WET_MM && e < MODEL_WET_MM && f < MODEL_WET_MM) continue
-      const tx = X.t[x]
-      const mm = (a * (1 - tx) + b * tx) * (1 - ty) + (e * (1 - tx) + f * tx) * ty
-      if (mm < MODEL_WET_MM) continue
-      let k = 0
-      while (k < STEPS.length - 1 && mm >= STEPS[k + 1][0]) k++
-      out[y * width + x] = PALETTE[k]
+      const mm = line[c] + (line[c + 1] - line[c]) * X.t[x]
+      if (mm >= MODEL_WET_MM) out[to + x] = LEVEL[mm * 2 < top ? (mm * 2) | 0 : top]
     }
   }
   ctx.putImageData(img, 0, 0)

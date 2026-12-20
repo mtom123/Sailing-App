@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useAppStore } from '../store/useAppStore.js'
+import { useAppFields, useAppStore } from '../store/useAppStore.js'
 import { checkOptions, markObstacles, routeLandGrid } from '../lib/routeHazards.js'
 import { mapAtRest } from '../lib/offlinePack.js'
 
@@ -19,7 +19,7 @@ export default function useWeatherRouting({ start, goal, grib, currentField, gri
   const [duration, setDuration] = useState(null)
   const workerRef = useRef(null)
   const reqIdRef = useRef(0)
-  const { boat, departureOffsetH } = useAppStore()
+  const { boat, departureOffsetH } = useAppFields('boat', 'departureOffsetH')
 
   // Del grib conta solo l'area (gribKey): se seguisse la carta, ogni zoom farebbe
   // ripartire il calcolo

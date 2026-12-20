@@ -20,7 +20,7 @@ import {
   X,
   Navigation,
 } from 'lucide-react'
-import { useAppStore } from '../../store/useAppStore.js'
+import { useAppFields, useAppStore } from '../../store/useAppStore.js'
 import { formatDeg, metersToNm } from '../../lib/geo.js'
 import { downloadFile, etaTimes, routeToGPX } from '../../lib/route.js'
 import { formatDepth } from './DepthHover.jsx'
@@ -378,7 +378,7 @@ function BigButton({ onClick, disabled, danger, children, primary }) {
 }
 
 function SavedRoutes() {
-  const { savedRoutes, deleteSavedRoute, setRouteDraft, setRouteEditing, setRouteNavigating, setActiveWaypointIdx } = useAppStore()
+  const { savedRoutes, deleteSavedRoute, setRouteDraft, setRouteEditing, setRouteNavigating, setActiveWaypointIdx } = useAppFields('savedRoutes', 'deleteSavedRoute', 'setRouteDraft', 'setRouteEditing', 'setRouteNavigating', 'setActiveWaypointIdx')
   if (!savedRoutes?.length) return null
   const loadRoute = (r) => {
     setRouteDraft({ name: r.name, waypoints: r.waypoints })
@@ -601,7 +601,7 @@ export default function RoutePanel({ route, routeWx, routeOptions, computing, gp
     routeApplied,
     applyRouteOption,
     restoreDrawnRoute,
-  } = useAppStore()
+  } = useAppFields('activeRouteOption', 'setActiveRouteOption', 'addSavedRoute', 'planSpeed', 'setPlanSpeed', 'departureOffsetH', 'setDepartureOffsetH', 'routeDraft', 'setRouteDraft', 'routeEditing', 'setRouteEditing', 'routeNavigating', 'setRouteNavigating', 'activeWaypointIdx', 'setActiveWaypointIdx', 'deleteSavedRoute', 'savedRoutes', 'routeApplied', 'applyRouteOption', 'restoreDrawnRoute')
 
   const { waypoints, totalNm, nav } = route
   // Vale finché la rotta è quella presa dall'opzione: una modifica la rende di nuovo tua

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import { formatCoord, formatDeg, metersToNm, haversine, bearing, cardinal } from '../../lib/geo.js'
-import { useAppStore } from '../../store/useAppStore.js'
+import { useAppFields, useAppStore } from '../../store/useAppStore.js'
 import { logStep, failStep, hideLoadingScreen } from '../../lib/debugLogger.js'
 import { EMODNET_WMS_URL, EMODNET_DEPTH_LAYER, isobathSld } from '../../lib/isobaths.js'
 import { SEAGRASS_WMS_URL, SEAGRASS_LAYER, seagrassSld } from '../../lib/seagrass.js'
@@ -362,7 +362,7 @@ export default function MapView({
     setRouteEditing,
     activeRouteOption,
     coastBand,
-  } = useAppStore()
+  } = useAppFields('view', 'setView', 'follow', 'setFollow', 'layers', 'toggleLayer', 'baseStyle', 'leftPanelOpen', 'setLeftPanelOpen', 'astroOpen', 'setAstroOpen', 'windOpen', 'setWindOpen', 'activeDrawer', 'setActiveDrawer', 'setSettingsOpen', 'nightMode', 'setNightMode', 'dayTheme', 'setDayTheme', 'setRouteEditing', 'activeRouteOption', 'coastBand')
 
   // Ultima scheda aperta del pannello (rotta, ancore, meteo, registro): la
   // linguetta MENU riapre quella
@@ -664,8 +664,16 @@ export default function MapView({
       logStep('Leaflet map ready', 'ok')
       hideLoadingScreen()
 
+      // Se cambia solo l'altezza (barra del tempo che compare o sparisce) la
+      // carta resta ferma: ricentrandola faceva un salto di mezza barra
+      let boxW = containerRef.current.clientWidth
+      let boxH = containerRef.current.clientHeight
       const ro = new ResizeObserver(() => {
-        try { map.invalidateSize({ animate: false }) } catch (e) {}
+        const { clientWidth: w, clientHeight: h } = containerRef.current || {}
+        const still = boxH > 0 && w === boxW
+        boxW = w
+        boxH = h
+        try { map.invalidateSize({ animate: false, pan: !still }) } catch (e) {}
       })
       ro.observe(containerRef.current)
 
@@ -837,7 +845,7 @@ export default function MapView({
     rainRef.current = layer
     // Fuori da React: il cursore in PLAY cambia a ogni fotogramma
     const follow = (s) => {
-      layer.setMode({ long: !s.rainFine, playing: s.isPlaying ? (s.rainFine ? 1 : s.playSpeed) : 0 })
+      layer.setMode({ long: !s.rainFine, playing: s.isPlaying ? (s.rainFine ? 0.5 : s.playSpeed) : 0 })
       layer.setTime(s.timeOffset)
     }
     follow(useAppStore.getState())
@@ -968,12 +976,20 @@ export default function MapView({
   }, [geo.source, geo.lat, geo.lon, mapReady, setFollow])
 
   // === Follow boat ===
+  const followedRef = useRef(false)
   useEffect(() => {
+    if (!follow) followedRef.current = false
     if (!mapReady || !follow || geo.lat == null) return
     const map = mapRef.current
     if (!map) return
     const c = map.getCenter()
-    if (Math.abs(geo.lat - c.lat) > 0.001 || Math.abs(geo.lon - c.lng) > 0.001) {
+    // Qualche decina di pixel fuori centro va bene: se no, comparsa la barra
+    // del tempo, il punto GPS dopo farebbe fare alla carta il salto evitato
+    const size = map.getSize()
+    const p = map.latLngToContainerPoint([geo.lat, geo.lon])
+    const off = !followedRef.current || Math.hypot(p.x - size.x / 2, p.y - size.y / 2) > 45
+    followedRef.current = true
+    if (off && (Math.abs(geo.lat - c.lat) > 0.001 || Math.abs(geo.lon - c.lng) > 0.001)) {
       map.panTo([geo.lat, geo.lon], { animate: false })
     }
   }, [geo.lat, geo.lon, follow, mapReady])
@@ -1821,7 +1837,7 @@ export default function MapView({
 
       {/* Current overlay */}
       {mapReady && layers.current && currentField && (
-        <CurrentCanvas map={mapRef.current} field={currentField} timeOffset={useAppStore.getState().timeOffset} />
+        <CurrentCanvas map={mapRef.current} field={currentField} />
       )}
 
       {/* Profondità, sopra la scala */}
@@ -2320,7 +2336,7 @@ const TIMONE_HAS = ['bathy', 'isobaths', 'shomRelief']
 const TIMONE_ONLY = ['landDetail']
 
 function LayerPopover({ onClose, onDownloadArea }) {
-  const { layers, toggleLayer, baseStyle, setBaseStyle } = useAppStore()
+  const { layers, toggleLayer, baseStyle, setBaseStyle } = useAppFields('layers', 'toggleLayer', 'baseStyle', 'setBaseStyle')
   // Voci raggruppate per argomento
   const LAYER_GROUPS = [
     [
@@ -2573,7 +2589,9 @@ function WindCanvas({ map, field }) {
   return createPortal(<canvas ref={canvasRef} className="pointer-events-none absolute left-0 top-0" />, arrowPane(map, 'windArrowPane', 450))
 }
 
-function CurrentCanvas({ map, field, timeOffset = 0 }) {
+function CurrentCanvas({ map, field }) {
+  // Come le frecce del vento: a passi di un'ora nel PLAY
+  const timeOffset = useAppStore((s) => (s.isPlaying ? Math.round(s.timeOffset) : Math.round(s.timeOffset * 4) / 4))
   const canvasRef = useRef(null)
   useEffect(() => {
     if (!map) return undefined

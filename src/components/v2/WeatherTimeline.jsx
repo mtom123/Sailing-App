@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { useAppStore } from '../../store/useAppStore.js'
+import { useAppFields, useAppStore } from '../../store/useAppStore.js'
 import { CloudRain, Play, Pause, SkipBack, SkipForward, Clock } from 'lucide-react'
 
 /*
@@ -9,8 +9,11 @@ import { CloudRain, Play, Pause, SkipBack, SkipForward, Clock } from 'lucide-rea
  */
 const LONG = { min: -12, max: 72, step: 0.5, jump: 1, ticks: [-12, 0, 12, 24, 36, 48, 60, 72] }
 const FINE = { min: -1, max: 6, step: 1 / 6, jump: 1 / 6, ticks: [-1, 0, 1, 2, 3, 4, 5, 6] }
-const MAX_HOLD_MS = 6000
-const FINE_SPEED = 1 // ore al secondo nel PLAY della scala fine
+const MAX_HOLD_MS = 12000 // senza che arrivi niente
+const FINE_SPEED = 0.5 // ore al secondo nel PLAY della scala fine
+const SPEEDS = [1, 2, 4] // ore al secondo su tre giorni: 72, 36 e 18 secondi in tutto
+const MIN_STEP_MS = 30 // una trentina di passi al secondo: di più costa e non si vede
+const MAX_STEP_MS = 100 // se l'iPad resta indietro il cursore rallenta, non salta
 
 const RAIN_KIND = {
   radar: 'RADAR',
@@ -32,7 +35,7 @@ function RainStrip({ info }) {
         {info?.motion && <span className="pl-2.5 text-fog">{info.motion}</span>}
       </span>
       <span className={`ml-auto flex-none rounded px-1.5 py-0.5 text-[calc(9px*var(--fs))] font-bold tracking-wider ${kind === 'radar' ? 'bg-phos/15 text-phos' : kind === 'none' || kind === 'beyond' ? 'bg-warn/15 text-warn' : 'bg-raised text-fog'}`}>
-        {info?.waiting ? 'CARICO…' : RAIN_KIND[kind]}
+        {info?.waiting ? `CARICO${info.progress ? ` ${info.progress.done}/${info.progress.total}` : '…'}` : RAIN_KIND[kind]}
       </span>
       {/* Stessi colori per radar e previsione */}
       <span title="Dalla pioggia debole alla forte" className="flex-none">
@@ -52,18 +55,21 @@ function fmtLabel(offsetH) {
   return h === 0 ? `${sign}${d}g` : `${sign}${d}g${h}h`
 }
 
+const TIME = new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit' })
+const DATE = new Intl.DateTimeFormat('it-IT', { weekday: 'short', day: 'numeric', month: 'short' })
+
 function fmtTime(offsetH) {
   const ms = Date.now() + offsetH * 3600 * 1000
-  return new Date(ms).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })
+  return TIME.format(ms)
 }
 
 function fmtDate(offsetH) {
   const ms = Date.now() + offsetH * 3600 * 1000
-  return new Date(ms).toLocaleDateString('it-IT', { weekday: 'short', day: 'numeric', month: 'short' })
+  return DATE.format(ms)
 }
 
 export default function WeatherTimeline() {
-  const { timeOffset, setTimeOffset, isPlaying, setIsPlaying, playSpeed, setPlaySpeed, rainInfo, rainFine, setRainFine } = useAppStore()
+  const { timeOffset, setTimeOffset, isPlaying, setIsPlaying, playSpeed, setPlaySpeed, rainInfo, rainFine, setRainFine } = useAppFields('timeOffset', 'setTimeOffset', 'isPlaying', 'setIsPlaying', 'playSpeed', 'setPlaySpeed', 'rainInfo', 'rainFine', 'setRainFine')
   const rainOn = useAppStore((s) => s.layers.rain)
   const fine = rainOn && rainFine
   const { min, max, step, jump, ticks } = fine ? FINE : LONG
@@ -80,21 +86,28 @@ export default function WeatherTimeline() {
     }
     lastTickRef.current = performance.now()
     let held = 0
+    let heldAt = -1 // ore arrivate all'ultimo controllo
     const tick = (now) => {
       const dt = now - lastTickRef.current
+      if (dt < MIN_STEP_MS) {
+        rafRef.current = requestAnimationFrame(tick)
+        return
+      }
       lastTickRef.current = now
       // playSpeed = ore per secondo. L'ora si rilegge ogni volta dallo store:
       // quella della chiusura resterebbe ferma (prima il PLAY non avanzava)
       // La pioggia di quell'ora sta arrivando: il PLAY aspetta, ma non per sempre
       const st = useAppStore.getState()
       if (st.layers.rain && st.rainInfo?.waiting) {
-        held += dt
+        const done = st.rainInfo.progress?.done ?? -1
+        held = done !== heldAt ? 0 : held + dt
+        heldAt = done
         if (held < MAX_HOLD_MS) {
           rafRef.current = requestAnimationFrame(tick)
           return
         }
       } else held = 0
-      const next = st.timeOffset + (dt / 1000) * (fine ? FINE_SPEED : playSpeed)
+      const next = st.timeOffset + (Math.min(dt, MAX_STEP_MS) / 1000) * (fine ? FINE_SPEED : playSpeed)
       setTimeOffset(Math.min(max, next))
       if (next >= max) {
         setIsPlaying(false)
@@ -220,7 +233,7 @@ export default function WeatherTimeline() {
 
       {/* Play speed */}
       {!fine && <div className="flex items-center gap-1">
-        {[3, 6, 12].map((s) => (
+        {SPEEDS.map((s) => (
           <button
             key={s}
             type="button"

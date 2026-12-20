@@ -122,7 +122,7 @@ export default function MapContextMenu({
   const [depth, setDepth] = useState(undefined) // undefined = in arrivo, null = terra / nessun dato
   const [band, setBand] = useState(undefined) // fascia dalla costa: undefined = in arrivo
   const coastBand = useAppStore((s) => s.coastBand)
-  const timeOffset = useAppStore((s) => s.timeOffset)
+  const timeOffset = useAppStore((s) => (menu ? s.timeOffset : 0)) // chiuso non segue il cursore
   const forecast = useMemo(
     () => (menu ? forecastAt(menu, grib, currentField, Date.now() + timeOffset * 3600000) : null),
     [menu, grib, currentField, timeOffset]

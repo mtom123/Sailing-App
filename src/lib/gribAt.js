@@ -4,11 +4,19 @@
  * vicine; la direzione per la via più corta (350° → 10° passa da 0°).
  */
 
+// Le date si leggono una volta: a ogni passo del cursore erano migliaia
+const parsed = new WeakMap()
+function timesOf(list) {
+  let t = parsed.get(list)
+  if (!t) parsed.set(list, (t = list.map((s) => Date.parse(s))))
+  return t
+}
+
 export function windFieldAt(grib, ms) {
   if (!grib?.grid?.length) return null
   const out = []
   for (const g of grib.grid) {
-    const times = g.times.map((t) => Date.parse(t))
+    const times = timesOf(g.times)
     if (!times.length || ms < times[0] || ms > times[times.length - 1]) continue
     let i = times.findIndex((t) => t > ms) - 1
     if (i < 0) i = times.length - 2

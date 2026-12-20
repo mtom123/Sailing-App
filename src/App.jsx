@@ -16,7 +16,7 @@ import AnchoragePanel from './components/AnchoragePanel.jsx'
 import SettingsSheet from './components/SettingsSheet.jsx'
 import EmergencyPanel from './components/DistressPanel.jsx'
 import TrackPanel from './components/TrackPanel.jsx'
-import { useAppStore } from './store/useAppStore.js'
+import { useAppFields, useAppStore } from './store/useAppStore.js'
 import { registerCustomPolar } from './routing/polarSolver.js'
 import { listCustomPolars } from './lib/polarParser.js'
 import { logStep, failStep } from './lib/debugLogger.js'
@@ -62,7 +62,7 @@ import { ampRuleFor, zoneLetter, zoneSummary } from './lib/ampRules.js'
 
 // Adaptive hooks: gli hook leggono dallo store
 function useRouteAdapter(geo) {
-  const { routeDraft, routeEditing, routeNavigating, activeWaypointIdx, planSpeed, departureOffsetH, savedRoutes, addSavedRoute, deleteSavedRoute, setRouteDraft, setRouteEditing, setRouteNavigating, setActiveWaypointIdx, setPlanSpeed, setDepartureOffsetH, boat, coastBand } = useAppStore()
+  const { routeDraft, routeEditing, routeNavigating, activeWaypointIdx, planSpeed, departureOffsetH, savedRoutes, addSavedRoute, deleteSavedRoute, setRouteDraft, setRouteEditing, setRouteNavigating, setActiveWaypointIdx, setPlanSpeed, setDepartureOffsetH, boat, coastBand } = useAppFields('routeDraft', 'routeEditing', 'routeNavigating', 'activeWaypointIdx', 'planSpeed', 'departureOffsetH', 'savedRoutes', 'addSavedRoute', 'deleteSavedRoute', 'setRouteDraft', 'setRouteEditing', 'setRouteNavigating', 'setActiveWaypointIdx', 'setPlanSpeed', 'setDepartureOffsetH', 'boat', 'coastBand')
   const waypoints = routeDraft.waypoints
 
   // Terra e bassi fondali lungo le tratte (pescaggio + margine), scogli e
@@ -263,7 +263,42 @@ export default function App() {
     wetOn,
     setWetOn,
     wetAuto,
-  } = useAppStore()
+  } = useAppFields(
+    'view',
+    'leftPanelOpen',
+    'astroOpen',
+    'windOpen',
+    'windHudOn',
+    'autoTrack',
+    'activeDrawer',
+    'setActiveDrawer',
+    'nightMode',
+    'settingsOpen',
+    'setSettingsOpen',
+    'layers',
+    'aisMode',
+    'wsUrl',
+    'signalK',
+    'aishubUser',
+    'windAlarm',
+    'baroAlarm',
+    'anchorWatch',
+    'setAnchorWatch',
+    'anchorRadius',
+    'alarmMuted',
+    'setAlarmMuted',
+    'boat',
+    'routeDraft',
+    'activeRouteOption',
+    'setActiveRouteOption',
+    'routeOptions',
+    'setRouteOptions',
+    'raceCourse',
+    'setRaceCourse',
+    'wetOn',
+    'setWetOn',
+    'wetAuto',
+  )
 
   // Strumenti di bordo (Signal K): GPS della barca al posto di quello
   // dell'iPad, se scelto; profondità vera e vento per pannello e carta
@@ -319,10 +354,10 @@ export default function App() {
   const windField = useWindField(view.bounds, windLayerOn)
   const gribData = useGrib(view.bounds, true, { snap: true })
   const grib = gribData?.grib || null
-  // Frecce del vento all'ora del cursore del tempo (a passi di un quarto d'ora,
-  // per non ridisegnare a ogni fotogramma del PLAY); su "ORA" il vento attuale
-  const timeOffset = useAppStore((s) => s.timeOffset)
-  const offsetQ = Math.round(timeOffset * 4) / 4
+  // Frecce del vento all'ora del cursore del tempo; su "ORA" il vento attuale.
+  // A passi di un quarto d'ora, di un'ora intera nel PLAY: qui si ridisegna
+  // tutta l'app, e a ogni fotogramma l'iPad non ce la fa
+  const offsetQ = useAppStore((s) => (s.isPlaying ? Math.round(s.timeOffset) : Math.round(s.timeOffset * 4) / 4))
   const shownWind = useMemo(
     () =>
       (offsetQ !== 0 || !windField.length) && grib
