@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Circle, Pause, Play, Square } from 'lucide-react'
+import Cruise from './Cruise.jsx'
 import Diary from './Diary.jsx'
 import { useAppFields, useAppStore } from '../store/useAppStore.js'
 import { fmtDuration } from '../lib/trackStats.js'
@@ -27,6 +28,7 @@ const btn = 'flex flex-1 items-center justify-center gap-1.5 border py-3 text-[c
 export default function TrackPanel({ track, gpsOk }) {
   const { status, current, stats, wakeLock, lastSavedId } = track
   const { autoTrack, setAutoTrack, diaryId, setDiaryId } = useAppFields('autoTrack', 'setAutoTrack', 'diaryId', 'setDiaryId')
+  const cruise = useAppStore((s) => s.cruises.find((c) => c.id === s.cruiseId))
   const [confirm, setConfirm] = useState(null) // 'discard'
   const [, tick] = useState(0)
 
@@ -48,6 +50,14 @@ export default function TrackPanel({ track, gpsOk }) {
     return (
       <div className="p-2">
         <Diary track={track} openId={diaryId} onOpen={setDiaryId} />
+      </div>
+    )
+  }
+
+  if (cruise) {
+    return (
+      <div className="p-2">
+        <Cruise key={cruise.id} cruise={cruise} track={track} onTrip={setDiaryId} />
       </div>
     )
   }

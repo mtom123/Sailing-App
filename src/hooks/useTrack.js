@@ -4,6 +4,7 @@ import { CURRENT, deleteTrack, getTrack, listTracks, putTrack, updateTrack } fro
 import { trackStats } from '../lib/trackStats.js'
 import { MAX_ACCURACY_M, cleanSegments, screenFix } from '../lib/trackFilter.js'
 import { LOG_EVERY_MS } from '../lib/diary.js'
+import { deletePhotos } from '../lib/markStore.js'
 import { STOP_AFTER_MS, lastMoving, onWater, watchDeparture } from '../lib/autoTrack.js'
 
 /*
@@ -218,14 +219,17 @@ export default function useTrack(geo, { auto = false, sampleWx } = {}) {
   }
 
   const remove = async (id) => {
+    const photos = (saved.find((t) => t.id === id)?.diary?.photos || []).map((p) => p.id)
+    if (photos.length) await deletePhotos(photos).catch(() => {})
     await deleteTrack(id).catch(() => {})
     setShown(({ [id]: _, ...rest }) => rest)
     setSaved(await listTracks().catch(() => []))
   }
 
-  // Diario: campi aggiunti o cambiati; la traccia mostrata sulla carta segue
+  // Diario: campi aggiunti o cambiati (o una funzione dal diario di adesso, per
+  // aggiungere foto una dopo l'altra); la traccia mostrata sulla carta segue
   const updateDiary = async (id, patch) => {
-    const next = await updateTrack(id, (t) => ({ ...t, diary: { ...t.diary, ...patch } }))
+    const next = await updateTrack(id, (t) => ({ ...t, diary: { ...t.diary, ...(typeof patch === 'function' ? patch(t.diary || {}) : patch) } }))
     if (!next) return
     const { segments: _, ...rest } = next
     setSaved((list) => list.map((t) => (t.id === id ? rest : t)))

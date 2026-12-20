@@ -114,6 +114,12 @@ export const useAppStore = create(
       setAutoTrack: (autoTrack) => set({ autoTrack }),
       diaryId: null,
       setDiaryId: (diaryId) => set({ diaryId }),
+      // Crociere del diario (lib/cruise.js) e quella aperta
+      cruises: [],
+      saveCruise: (cruise) => set((s) => ({ cruises: [{ ...cruise, updatedAt: Date.now() }, ...s.cruises.filter((c) => c.id !== cruise.id)].sort((a, b) => (a.from < b.from ? 1 : -1)) })),
+      deleteCruise: (id) => set((s) => ({ cruises: s.cruises.filter((c) => c.id !== id), cruiseId: s.cruiseId === id ? null : s.cruiseId })),
+      cruiseId: null,
+      setCruiseId: (cruiseId) => set({ cruiseId }),
       fitRequest: null, // { points: [[lat, lon]], at }
       requestFit: (points) => set({ fitRequest: { points, at: Date.now() } }),
       setWindHudOn: (windHudOn) => set({ windHudOn }),
@@ -373,6 +379,7 @@ export const useAppStore = create(
         coastBand: s.coastBand,
         raceCourse: s.raceCourse,
         savedRoutes: s.savedRoutes,
+        cruises: s.cruises,
         planSpeed: s.planSpeed,
         aisMode: s.aisMode,
         wsUrl: s.wsUrl,

@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, Download, Eye, EyeOff, Map as MapIcon, Trash2 } from 'lucide-react'
+import { BookOpen, Camera, ChevronLeft, ChevronRight, Download, Eye, EyeOff, Map as MapIcon, Trash2 } from 'lucide-react'
 import { cardinal } from '../lib/geo.js'
 import { missingDiary, tripTitle, weatherText } from '../lib/diary.js'
 import { downloadFile, trackToGPX } from '../lib/route.js'
 import { getTrack } from '../lib/trackStore.js'
 import { fmtDuration } from '../lib/trackStats.js'
+import { cruiseDates, cruiseName, cruiseTrips, engineHours, engineReading, suggestCruise } from '../lib/cruise.js'
+import DiaryPhotos from './DiaryPhotos.jsx'
 import { useAppStore } from '../store/useAppStore.js'
 
 /*
@@ -17,15 +19,6 @@ const fileName = (name) => `${name.replace(/[^\w\-àèéìòù ]+/gi, '').trim()
 const comma = (v, d = 1) => v.toFixed(d).replace('.', ',')
 const hhmm = (ms) => new Date(ms).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })
 const fmtDay = (ms, opts) => new Date(ms).toLocaleDateString('it-IT', opts)
-const hours = (v) => {
-  const n = Number(String(v ?? '').replace(',', '.'))
-  return String(v ?? '').trim() !== '' && Number.isFinite(n) ? n : null
-}
-const engineHours = (d) => {
-  const a = hours(d?.oreInizio)
-  const b = hours(d?.oreFine)
-  return a != null && b != null && b >= a ? b - a : null
-}
 const btn = 'flex flex-1 items-center justify-center gap-1.5 border py-3 text-[calc(11px*var(--fs))] font-bold tracking-[0.12em] active:opacity-70'
 
 // Completa le navigazioni a cui mancano posti o meteo, una alla volta
@@ -54,7 +47,7 @@ function useFill(track) {
 }
 
 // Campo che si salva da solo: uscendo, e mentre si scrive dopo una pausa
-function Field({ label, value, onSave, multiline, placeholder, inputMode }) {
+export function Field({ label, value, onSave, multiline, placeholder, inputMode, rows = 4 }) {
   const [text, setText] = useState(value ?? '')
   const dirty = useRef(false)
   const latest = useRef({})
@@ -90,7 +83,7 @@ function Field({ label, value, onSave, multiline, placeholder, inputMode }) {
   return (
     <label className="block min-w-0">
       <span className="label block pb-0.5">{label}</span>
-      {multiline ? <textarea rows={4} {...props} /> : <input type="text" {...props} />}
+      {multiline ? <textarea rows={rows} {...props} /> : <input type="text" {...props} />}
     </label>
   )
 }
@@ -149,12 +142,12 @@ function WeatherLog({ log }) {
   )
 }
 
-function Trip({ t, track, filling, onBack, onMap }) {
+function Trip({ t, track, filling, onBack, onMap, back }) {
   const [confirm, setConfirm] = useState(false)
   const d = t.diary || {}
   const save = (key) => (text) => track.updateDiary(t.id, { [key]: text })
   // Ore motore alla partenza: quelle dell'arrivo della navigazione prima
-  const before = track.saved.find((x) => x.start < t.start && hours(x.diary?.oreFine) != null)
+  const before = track.saved.find((x) => x.start < t.start && engineReading(x.diary?.oreFine) != null)
   const eh = engineHours(d)
   const gpx = async () => {
     const full = await track.getFull(t.id)
@@ -163,7 +156,7 @@ function Trip({ t, track, filling, onBack, onMap }) {
   return (
     <div className="space-y-2.5">
       <button type="button" onClick={onBack} className="-ml-1 flex items-center py-1.5 text-[calc(11px*var(--fs))] font-bold tracking-widest text-phos">
-        <ChevronLeft size={18} /> DIARIO
+        <ChevronLeft size={18} /> {back}
       </button>
       <div>
         <div className="text-[calc(17px*var(--fs))] font-bold leading-tight text-paper">{tripTitle(t)}</div>
@@ -200,6 +193,7 @@ function Trip({ t, track, filling, onBack, onMap }) {
       </div>
       <Field key={`${t.id}c`} label="Equipaggio" value={d.crew} onSave={save('crew')} />
       <Field key={`${t.id}n`} label="Note" value={d.notes} onSave={save('notes')} multiline placeholder="Vele, ancoraggi, imprevisti, incontri…" />
+      <DiaryPhotos track={track} trips={[t]} fixed />
       <div className="flex gap-1.5 pb-2">
         <button type="button" onClick={gpx} className={`${btn} border-line text-paper`}>
           <Download size={14} /> GPX
@@ -229,7 +223,16 @@ export default function Diary({ track, openId, onOpen }) {
   const filling = useFill(track)
   const requestFit = useAppStore((s) => s.requestFit)
   const setActiveDrawer = useAppStore((s) => s.setActiveDrawer)
+  const cruises = useAppStore((s) => s.cruises)
+  const cruise = useAppStore((s) => s.cruises.find((c) => c.id === s.cruiseId))
+  const saveCruise = useAppStore((s) => s.saveCruise)
+  const setCruiseId = useAppStore((s) => s.setCruiseId)
   const { saved, shownIds } = track
+  const newCruise = () => {
+    const c = suggestCruise(saved)
+    saveCruise(c)
+    setCruiseId(c.id)
+  }
 
   const onMap = async (id) => {
     const t = await track.showOnly(id)
@@ -240,7 +243,7 @@ export default function Diary({ track, openId, onOpen }) {
   }
 
   const open = openId && saved.find((t) => t.id === openId)
-  if (open) return <Trip key={open.id} t={open} track={track} filling={filling} onBack={() => onOpen(null)} onMap={onMap} />
+  if (open) return <Trip key={open.id} t={open} track={track} filling={filling} onBack={() => onOpen(null)} onMap={onMap} back={cruise ? cruiseName(cruise).toLocaleUpperCase('it-IT') : 'DIARIO'} />
 
   const years = new Map()
   for (const t of saved) {
@@ -253,6 +256,30 @@ export default function Diary({ track, openId, onOpen }) {
       {saved.length === 0 && (
         <div className="text-[calc(11px*var(--fs))] leading-relaxed text-fog">
           Il diario è vuoto. Registra una navigazione: quando la fermi diventa una pagina con traccia, miglia, orari e meteo.
+        </div>
+      )}
+      {saved.length > 0 && (
+        <div className="pb-4">
+          {cruises.map((c) => {
+            const list = cruiseTrips(c, saved)
+            const photos = list.reduce((a, t) => a + (t.diary?.photos?.length || 0), 0)
+            return (
+              <button key={c.id} type="button" onClick={() => setCruiseId(c.id)} className="mb-1.5 flex w-full items-center gap-2.5 border border-line bg-panel px-2.5 py-2.5 text-left active:opacity-70">
+                <BookOpen size={18} className="flex-none text-phos" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[calc(12px*var(--fs))] font-bold text-paper">{cruiseName(c)}</span>
+                  <span className="block text-[calc(10px*var(--fs))] tabular-nums text-fog">
+                    {c.title ? `${cruiseDates(c)} · ` : ''}
+                    {list.length} {list.length === 1 ? 'navigazione' : 'navigazioni'} · {photos} foto
+                  </span>
+                </span>
+                <ChevronRight size={16} className="flex-none text-fog" />
+              </button>
+            )
+          })}
+          <button type="button" onClick={newCruise} className={`${btn} w-full border-phos bg-phos/10 text-phos`}>
+            <BookOpen size={15} /> NUOVO LIBRO DI CROCIERA
+          </button>
         </div>
       )}
       {[...years].map(([y, list]) => {
@@ -277,6 +304,12 @@ export default function Diary({ track, openId, onOpen }) {
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[calc(12px*var(--fs))] font-bold text-paper">{tripTitle(t)}</span>
                     <span className="block text-[calc(10px*var(--fs))] tabular-nums text-fog">
+                      {t.diary?.photos?.length > 0 && (
+                        <>
+                          <Camera size={11} className="mb-0.5 mr-0.5 inline" />
+                          {t.diary.photos.length} ·{' '}
+                        </>
+                      )}
                       {t.stats ? `${comma(t.stats.distanceNm)} nm · ${fmtDuration(t.stats.durationMs)} · media ${comma(t.stats.avgKn)} kn` : hhmm(t.start)}
                     </span>
                     {t.diary?.log?.length > 0 && <span className="block truncate text-[calc(10px*var(--fs))] text-fog-dim">{weatherText(t.diary.log)}</span>}

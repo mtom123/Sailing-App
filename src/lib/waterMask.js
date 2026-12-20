@@ -12,6 +12,7 @@ const MAX_TILE_ZOOM = 14 // massimo dettaglio dei tasselli OpenMapTiles
 const MAX_TILES = 24
 
 const BAR_CLASSES = new Set(['bar', 'cafe', 'restaurant', 'ice_cream', 'fast_food', 'beach_resort', 'pub'])
+const PLACE_CLASSES = new Set(['city', 'town', 'village', 'island'])
 
 let templatePromise = null
 const tiles = new Map() // "z/x/y" -> Promise<{ ocean, ring: [lat, lon][] }[]>
@@ -60,7 +61,7 @@ export function loadTile(z, x, y) {
           return polys.flat().map((ring) => ring.map(([lon, lat]) => [lat, lon]))
         }
         // Acqua; spiagge e porti (solo nei tasselli z14) per la fascia costiera
-        const tile = { water: [], beaches: [], harbors: [], bars: [], classes: new Set() }
+        const tile = { water: [], beaches: [], harbors: [], bars: [], places: [], classes: new Set() }
         const each = (name, fn) => {
           const l = layers[name]
           if (l) for (let i = 0; i < l.length; i++) fn(l.feature(i))
@@ -72,6 +73,14 @@ export function loadTile(z, x, y) {
         })
         each('landcover', (f) => {
           if (f.properties.subclass === 'beach') tile.beaches.push(...rings(f))
+        })
+        // Nomi dei paesi e delle isole, per le carte del libro di crociera
+        each('place', (f) => {
+          const p = f.properties
+          const name = (p['name:it'] || p['name:latin'] || p.name)?.split(' / ')[0] // in Corsica due lingue
+          if (!name || !PLACE_CLASSES.has(p.class)) return
+          const [lon, lat] = f.toGeoJSON(x, y, z).geometry.coordinates
+          tile.places.push({ name, kind: p.class, rank: p.rank ?? 20, lat, lon })
         })
         each('poi', (f) => {
           const p = f.properties

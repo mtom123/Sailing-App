@@ -5,8 +5,8 @@ import { allTracks, getTrack, putTrack } from './trackStore.js'
 import { getCustomPolar, listCustomPolars, saveCustomPolar } from './polarParser.js'
 
 /*
- * Copia di sicurezza in un file solo: mark e avvistamenti con le foto, rotte,
- * tracce, polari e impostazioni. Le carte offline restano fuori (si
+ * Copia di sicurezza in un file solo: mark e avvistamenti, rotte, tracce col
+ * diario e le crociere, tutte le foto, polari e impostazioni. Le carte offline restano fuori (si
  * riscaricano). Il file è un'intestazione JSON seguita dalle foto così come
  * sono: in base64 peserebbero un terzo in più e starebbero tutte in memoria.
  *
@@ -23,7 +23,7 @@ export const markBackupDone = () => localStorage.setItem(LAST_KEY, String(Date.n
 export async function makeBackup() {
   const [marks, tracks, polars, photos] = await Promise.all([listMarks(), allTracks(), listCustomPolars(), listPhotos()])
   const settings = useAppStore.persist.getOptions().partialize(useAppStore.getState())
-  const photoInfo = photos.map(({ blob, ...rest }) => ({ ...rest, size: blob.size, mime: blob.type }))
+  const photoInfo = photos.map(({ blob, thumb: _, ...rest }) => ({ ...rest, size: blob.size, mime: blob.type }))
   const header = new TextEncoder().encode(JSON.stringify({ createdAt: Date.now(), marks, tracks, polars, settings, photos: photoInfo }))
   const blob = new Blob([MAGIC, `${header.length}\n`, header, ...photos.map((p) => p.blob)], { type: 'application/octet-stream' })
   const day = new Date().toISOString().slice(0, 10)
@@ -82,7 +82,9 @@ export async function restoreBackup({ data, photoAt, file }, { withSettings = fa
     registerCustomPolar(polar.key, polar.polarData)
   }
 
-  const { savedRoutes: backupRoutes = [], ...settings } = data.settings ?? {}
+  const { savedRoutes: backupRoutes = [], cruises: backupCruises = [], ...settings } = data.settings ?? {}
+  const cruises = useAppStore.getState().cruises
+  const known = new Set(cruises.map((c) => c.id))
   const savedRoutes = useAppStore.getState().savedRoutes ?? []
   const names = new Set(savedRoutes.map((r) => r.name))
   const routes = backupRoutes.filter((r) => !names.has(r.name))
@@ -90,6 +92,7 @@ export async function restoreBackup({ data, photoAt, file }, { withSettings = fa
     ...(withSettings ? settings : {}),
     marks: await listMarks(),
     savedRoutes: [...savedRoutes, ...routes],
+    cruises: [...cruises, ...backupCruises.filter((c) => !known.has(c.id))],
   })
   navigator.storage?.persist?.().catch(() => {})
   return { marks: marks.length, photos, tracks, routes: routes.length }
