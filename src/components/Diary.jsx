@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { BookOpen, Camera, ChevronLeft, ChevronRight, Download, Eye, EyeOff, Map as MapIcon, Trash2 } from 'lucide-react'
 import { cardinal } from '../lib/geo.js'
-import { missingDiary, tripTitle, weatherText } from '../lib/diary.js'
+import { LOG_V, missingDiary, okta, trendSign, tripTitle, visText, weatherText } from '../lib/diary.js'
 import { downloadFile, trackToGPX } from '../lib/route.js'
 import { getTrack } from '../lib/trackStore.js'
 import { fmtDuration } from '../lib/trackStats.js'
@@ -27,7 +27,7 @@ function useFill(track) {
   const tried = useRef(new Set())
   const busy = useRef(false)
   const [filling, setFilling] = useState(null)
-  const todo = track.saved.find((t) => !tried.current.has(t.id) && (t.diary?.from === undefined || t.diary?.to === undefined || !t.diary?.logDone))
+  const todo = track.saved.find((t) => !tried.current.has(t.id) && (t.diary?.from === undefined || t.diary?.to === undefined || !t.diary?.logDone || t.diary?.logV !== LOG_V))
   useEffect(() => {
     if (!todo || busy.current || !navigator.onLine) return
     busy.current = true
@@ -100,43 +100,80 @@ function Stat({ label, value, unit }) {
   )
 }
 
+// "44°16,2′N 9°23,4′E", corto come sul giornale di bordo
+const dm = (v, pos, neg) => {
+  const a = Math.abs(v)
+  const d = Math.floor(a)
+  return `${d}°${comma((a - d) * 60)}′${v >= 0 ? pos : neg}`
+}
+
 function WeatherLog({ log }) {
   const cell = 'px-1 py-1 text-right tabular-nums'
   const from = (d) => (d != null ? cardinal(d) : '')
+  const air = (s) =>
+    [
+      s.lat != null && `${dm(s.lat, 'N', 'S')} ${dm(s.lon, 'E', 'O')}`,
+      s.temp != null && `${s.temp} °C`,
+      s.hum != null && `umidità ${s.hum}%`,
+      s.vis != null && `vis. ${visText(s.vis)}`,
+      s.cloud != null && `nuvole ${okta(s.cloud)}`,
+      s.trend != null && `pressione ${s.trend > 0 ? '+' : ''}${comma(s.trend)} hPa in 3 h`,
+    ]
+      .filter(Boolean)
+      .join(' · ')
   return (
     <>
       <table className="w-full border border-line bg-panel text-[calc(10.5px*var(--fs))] text-paper">
         <thead>
           <tr className="border-b border-line text-fog">
             <th className="px-1 py-1 text-left font-normal">Ora</th>
+            <th className={`${cell} font-normal`}>Barca</th>
             <th className={`${cell} font-normal`}>Vento kn</th>
             <th className={`${cell} font-normal`}>Onda m</th>
             <th className={`${cell} font-normal`}>Corr. kn</th>
             <th className={`${cell} font-normal`}>hPa</th>
           </tr>
         </thead>
-        <tbody>
-          {log.map((s) => (
-            <tr key={s.t} className="border-b border-line last:border-0">
-              <td className="px-1 py-1 tabular-nums">{hhmm(s.t)}</td>
-              <td className={cell}>
+        {log.map((s) => (
+          <tbody key={s.t} className="border-b border-line last:border-0">
+            <tr>
+              <td className="px-1 pt-1 tabular-nums">{hhmm(s.t)}</td>
+              <td className={`${cell} pb-0`}>
+                {s.sog != null ? (
+                  <>
+                    {s.cog != null ? `${String(s.cog).padStart(3, '0')}° ` : ''}
+                    <b>{comma(s.sog)}</b>
+                  </>
+                ) : (
+                  '--'
+                )}
+              </td>
+              <td className={`${cell} pb-0`}>
                 <b>{s.wind ?? '--'}</b>
                 {s.gust > s.wind + 2 ? ` (${s.gust})` : ''} {from(s.dir)}
                 {s.src === 'bordo' ? '*' : ''}
               </td>
-              <td className={cell}>
+              <td className={`${cell} pb-0`}>
                 <b>{s.wave != null ? comma(s.wave) : '--'}</b> {from(s.waveDir)}
               </td>
-              <td className={cell}>
+              <td className={`${cell} pb-0 whitespace-nowrap`}>
                 <b>{s.cur != null ? comma(s.cur) : '--'}</b> {s.cur >= 0.1 && s.curDir != null ? `→${cardinal(s.curDir)}` : ''}
               </td>
-              <td className={cell}>{s.hPa ?? '--'}</td>
+              <td className={`${cell} pb-0`}>
+                {s.hPa ?? '--'}
+                {s.trend != null ? ` ${trendSign(s.trend)}` : ''}
+              </td>
             </tr>
-          ))}
-        </tbody>
+            <tr>
+              <td colSpan={6} className="px-1 pb-1 text-[calc(9.5px*var(--fs))] leading-snug text-fog tabular-nums">
+                {air(s)}
+              </td>
+            </tr>
+          </tbody>
+        ))}
       </table>
       <div className="pt-1 text-[calc(9px*var(--fs))] leading-snug text-fog">
-        {log.some((s) => s.src === 'bordo') ? '* vento misurato a bordo, il resto dalle previsioni' : 'Dalle previsioni'} nel punto dove eri. Vento (raffiche) e onda: da dove vengono; corrente: verso dove va.
+        Barca: rotta e velocità dalla traccia. {log.some((s) => s.src === 'bordo') ? '* vento misurato a bordo, il resto dalle previsioni' : 'Meteo dalle previsioni'} nel punto dove eri. Vento (raffiche) e onda: da dove vengono; corrente: verso dove va. Tendenza: + in aumento, = stazionaria, − in calo.
       </div>
     </>
   )

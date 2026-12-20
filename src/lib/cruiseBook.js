@@ -9,7 +9,7 @@ import { cardinal } from './geo.js'
 import { getPhoto } from './markStore.js'
 import { getTrack } from './trackStore.js'
 import { fmtDuration } from './trackStats.js'
-import { tripTitle, weatherText } from './diary.js'
+import { airText, tripTitle, weatherText } from './diary.js'
 import { cruiseDates, cruiseName, cruiseTotals, cruiseTrips, dayOf, engineHours, sightingsText, sortPhotos } from './cruise.js'
 import { ACCENT, INK, SANS, SERIF, drawCruiseMap, fitView, windArrow } from './cruiseMap.js'
 import { pagesToPdf } from './pdfPages.js'
@@ -496,7 +496,7 @@ function tripPages(t, dayNumber, marks) {
       : []),
     ...(eng ? [['Motore', comma(eng), 'ore']] : []),
   ]
-  const facts = [['Equipaggio', d.crew], ['Incontri', sightingsText(t, marks)], ['Meteo', log.length < 3 ? weatherText(log) : '']].filter(([, v]) => v)
+  const facts = [['Equipaggio', d.crew], ['Incontri', sightingsText(t, marks)], ['Meteo', log.length < 3 ? weatherText(log) : ''], ['Cielo', airText(log)]].filter(([, v]) => v)
   const photos = sortPhotos(d.photos)
   const notes = wrap(d.notes?.trim() || plainStory(t), BODY.font, IN)
 

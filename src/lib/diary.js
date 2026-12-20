@@ -1,5 +1,5 @@
 import { ANCHORAGES } from '../data/anchorages.js'
-import { cardinal, haversine } from './geo.js'
+import { bearing, cardinal, haversine } from './geo.js'
 import { meteoBlocked, noteMeteoStatus } from './meteoLimit.js'
 import { sampleWind } from '../routing/isochroneEngine.js'
 
@@ -11,11 +11,15 @@ import { sampleWind } from '../routing/isochroneEngine.js'
  * from, to: undefined = da cercare, '' = non trovato.
  * log: vento, onda, corrente e pressione nel punto dove si era, ogni mezz'ora
  * (ogni ora nelle navigazioni lunghe): { t, lat, lon, src, wind, gust, dir,
- * wave, waveDir, wavePer, cur, curDir, hPa }. src 'bordo' = vento misurato
+ * wave, waveDir, wavePer, cur, curDir, hPa, cog, sog, temp, hum, vis, cloud,
+ * trend }. cog, sog: rotta e velocità della barca dalla traccia; temp °C, hum %,
+ * vis metri, cloud %, trend: hPa in tre ore (dal modello). src 'bordo' = vento misurato
  * dalla centralina, 'prev' = previsione. Si raccoglie mentre si naviga
  * (track.wxLog), dai dati che l'app ha già; quello che manca, e le tracce di
  * prima, si chiede dopo a Open-Meteo. logDone: non c'è altro da chiedere.
+ * logV: versione del registro; i registri più vecchi si completano una volta.
  */
+export const LOG_V = 2
 
 const NEAR_MARK_M = 400
 const NEAR_ANCHORAGE_M = 1200
@@ -134,22 +138,23 @@ async function fetchLog(targets) {
   const base = {
     latitude: targets.map((p) => p.lat.toFixed(3)).join(','),
     longitude: targets.map((p) => p.lon.toFixed(3)).join(','),
-    start_date: day(targets[0].t - 1800000),
+    start_date: day(targets[0].t - 3 * 3600000), // la tendenza guarda tre ore indietro
     end_date: day(targets[targets.length - 1].t + 1800000),
     timeformat: 'unixtime',
   }
   const [air, sea] = await Promise.all([
-    getJson(`https://api.open-meteo.com/v1/forecast?${new URLSearchParams({ ...base, hourly: 'wind_speed_10m,wind_gusts_10m,wind_direction_10m,pressure_msl', wind_speed_unit: 'kn' })}`),
+    getJson(`https://api.open-meteo.com/v1/forecast?${new URLSearchParams({ ...base, hourly: 'wind_speed_10m,wind_gusts_10m,wind_direction_10m,pressure_msl,temperature_2m,relative_humidity_2m,visibility,cloud_cover', wind_speed_unit: 'kn' })}`),
     getJson(`https://marine-api.open-meteo.com/v1/marine?${new URLSearchParams({ ...base, hourly: 'wave_height,wave_direction,wave_period,ocean_current_velocity,ocean_current_direction' })}`),
   ])
   const list = (x) => (Array.isArray(x) ? x : [x])
   return targets.map((p, k) => {
     const a = list(air)[k]?.hourly
     const m = list(sea)[k]?.hourly
-    const at = (h, key) => {
-      const i = h?.time ? h.time.findIndex((s) => Math.abs(s * 1000 - p.t) <= 1800000) : -1
+    const at = (h, key, back = 0) => {
+      const i = h?.time ? h.time.findIndex((s) => Math.abs(s * 1000 - (p.t - back)) <= 1800000) : -1
       return i >= 0 ? h[key]?.[i] : null
     }
+    const p3 = at(a, 'pressure_msl', 3 * 3600000)
     return {
       t: p.t,
       lat: Math.round(p.lat * 1e4) / 1e4,
@@ -164,32 +169,66 @@ async function fetchLog(targets) {
       cur: r1((at(m, 'ocean_current_velocity') ?? NaN) * KMH_TO_KN),
       curDir: deg(at(m, 'ocean_current_direction') ?? NaN),
       hPa: r0(at(a, 'pressure_msl') ?? NaN),
+      ...airOf({
+        temp: r0(at(a, 'temperature_2m') ?? NaN),
+        hum: r0(at(a, 'relative_humidity_2m') ?? NaN),
+        vis: r0(at(a, 'visibility') ?? NaN),
+        cloud: r0(at(a, 'cloud_cover') ?? NaN),
+        trend: r1((at(a, 'pressure_msl') ?? NaN) - (p3 ?? NaN)),
+      }),
     }
   })
 }
 
-/** Il registro intero: { log, done }. Vale quello raccolto a bordo, il resto si chiede. */
+// I dati dell'aria; null = chiesti ma non arrivati, così non si richiedono
+const airOf = ({ temp = null, hum = null, vis = null, cloud = null, trend = null }) => ({ temp, hum, vis, cloud, trend })
+
+// Rotta e velocità della barca a quell'ora: dai punti della traccia nei tre
+// minuti prima e dopo (un punto solo non dice dove si va)
+function boatAt(segments, t) {
+  const pts = segments.flat().filter((x) => Math.abs(x[2] - t) <= 180000)
+  if (pts.length < 2) return { cog: null, sog: null }
+  const a = pts[0]
+  const b = pts[pts.length - 1]
+  const m = haversine(a[0], a[1], b[0], b[1])
+  const h = (b[2] - a[2]) / 3600000
+  const sog = h > 0 ? m / 1852 / h : NaN
+  return { cog: m >= 30 && sog >= 0.5 ? deg(bearing(a[0], a[1], b[0], b[1])) : null, sog: r1(sog) }
+}
+
+/**
+ * Il registro intero: { log, done }. Vale quello raccolto a bordo, poi quello
+ * già nel diario; il resto (e l'aria, che a bordo non si ha) si chiede.
+ */
 async function weatherLog(track) {
   const live = track.wxLog || []
+  const prev = track.diary?.log || []
   const targets = logTargets(track.segments)
-  const own = (p) => live.find((s) => Math.abs(s.t - p.t) <= LOG_EVERY_MS / 2 && s.wind != null && s.wave != null)
-  const holes = targets.filter((p) => !own(p))
-  if (!holes.length) return { log: targets.map(own), done: true }
-  if (Date.now() - track.start > WX_MAX_AGE_MS) return { log: live, done: true }
-  try {
-    const got = new Map((await fetchLog(holes)).map((s) => [s.t, s]))
-    // Il vento misurato a bordo resta anche dove mancava il mare
-    const log = targets.map((p) => {
-      const s = own(p)
-      if (s) return s
-      const f = got.get(p.t)
-      const b = live.find((x) => x.src === 'bordo' && Math.abs(x.t - p.t) <= LOG_EVERY_MS / 2)
-      return b ? { ...f, src: 'bordo', wind: b.wind, dir: b.dir } : f
-    })
-    return { log: log.filter((s) => s.wind != null || s.wave != null), done: true }
-  } catch {
-    return { log: live, done: false }
+  const near = (list, p, ok) => list.find((s) => Math.abs(s.t - p.t) <= LOG_EVERY_MS / 2 && ok(s))
+  const own = (p) => near(live, p, (s) => s.wind != null && s.wave != null) || near(prev, p, (s) => s.wind != null || s.wave != null)
+  const holes = targets.filter((p) => own(p)?.temp === undefined)
+  let got = new Map()
+  let done = true
+  if (holes.length && Date.now() - track.start <= WX_MAX_AGE_MS) {
+    try {
+      got = new Map((await fetchLog(holes)).map((s) => [s.t, s]))
+    } catch {
+      done = false
+    }
   }
+  const log = targets.map((p) => {
+    const s = own(p)
+    const f = got.get(p.t)
+    let out
+    if (s) out = f ? { ...s, ...airOf(f) } : s
+    else if (f) {
+      // Il vento misurato a bordo resta anche dove mancava il mare
+      const b = near(live, p, (x) => x.src === 'bordo')
+      out = b ? { ...f, src: 'bordo', wind: b.wind, dir: b.dir } : f
+    } else out = near(live, p, () => true)
+    return out && { ...out, ...boatAt(track.segments, p.t) }
+  })
+  return { log: log.filter((s) => s && (s.wind != null || s.wave != null)), done }
 }
 
 /** Riassunto del registro: { windMin, windMax, gust, dir0, dir1, wave, cur, p0, p1 } o null */
@@ -215,6 +254,43 @@ export function weatherText(log) {
   if (wx.wave != null) out.push(`onda ${String(wx.wave).replace('.', ',')} m`)
   if (wx.cur >= 0.1) out.push(`corrente ${String(wx.cur).replace('.', ',')} kn`)
   if (wx.p0 != null) out.push(wx.p0 === wx.p1 ? `${wx.p0} hPa` : `${wx.p0} → ${wx.p1} hPa`)
+  return out.join(' · ')
+}
+
+const range = (v, unit = '') => {
+  const lo = Math.min(...v)
+  const hi = Math.max(...v)
+  return lo === hi ? `${lo}${unit}` : `${lo}–${hi}${unit}`
+}
+
+/** Nuvolosità in ottavi, come sul giornale di bordo */
+export const okta = (pct) => (pct == null ? null : `${Math.round(pct / 12.5)}/8`)
+
+/** Visibilità in miglia: "0,4 nm", "6 nm", "oltre 10 nm" */
+export function visText(m) {
+  if (m == null) return null
+  const nm = m / 1852
+  if (nm >= 10) return 'oltre 10 nm'
+  return `${nm < 1 ? String(Math.round(nm * 10) / 10).replace('.', ',') : Math.round(nm)} nm`
+}
+
+/** Tendenza barometrica in tre ore: '+' in aumento, '=' stazionaria, '−' in calo */
+export const trendSign = (v) => (v == null ? null : v >= 0.5 ? '+' : v <= -0.5 ? '−' : '=')
+
+/** "aria 18–22 °C · umidità 60–80% · visibilità oltre 10 nm · nuvole 2/8 → 6/8 · pressione in calo" */
+export function airText(log) {
+  const vals = (k) => (log || []).map((s) => s[k]).filter(Number.isFinite)
+  const out = []
+  if (vals('temp').length) out.push(`aria ${range(vals('temp'), ' °C')}`)
+  if (vals('hum').length) out.push(`umidità ${range(vals('hum'), '%')}`)
+  if (vals('vis').length) out.push(`visibilità ${visText(Math.min(...vals('vis')))}${vals('vis').length > 1 && Math.min(...vals('vis')) < 18520 ? ' al minimo' : ''}`)
+  const c = vals('cloud')
+  if (c.length) out.push(`nuvole ${okta(c[0]) === okta(c[c.length - 1]) ? okta(c[0]) : `${okta(c[0])} → ${okta(c[c.length - 1])}`}`)
+  const p = vals('hPa')
+  if (p.length > 1) {
+    const d = p[p.length - 1] - p[0]
+    out.push(`pressione ${d >= 1 ? 'in aumento' : d <= -1 ? 'in calo' : 'stazionaria'}`)
+  }
   return out.join(' · ')
 }
 
@@ -255,10 +331,11 @@ export async function missingDiary(track, marks) {
     await new Promise((r) => setTimeout(r, 1100)) // Nominatim: una richiesta al secondo
     return placeName(b[0], b[1], marks)
   })
-  if (!d.logDone) {
+  if (!d.logDone || d.logV !== LOG_V) {
     const { log, done } = await weatherLog(track)
     patch.log = log
     patch.logDone = done
+    if (done) patch.logV = LOG_V
     complete = complete && done
   }
   return { patch, complete }
