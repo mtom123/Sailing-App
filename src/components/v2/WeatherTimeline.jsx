@@ -9,6 +9,7 @@ import { CloudRain, Play, Pause, SkipBack, SkipForward, Clock } from 'lucide-rea
  */
 const LONG = { min: -12, max: 72, step: 0.5, jump: 1, ticks: [-12, 0, 12, 24, 36, 48, 60, 72] }
 const FINE = { min: -1, max: 6, step: 1 / 6, jump: 1 / 6, ticks: [-1, 0, 1, 2, 3, 4, 5, 6] }
+const MAX_HOLD_MS = 6000
 const FINE_SPEED = 1 // ore al secondo nel PLAY della scala fine
 
 const RAIN_KIND = {
@@ -16,6 +17,8 @@ const RAIN_KIND = {
   nowcast: 'STIMA DAL RADAR',
   model: 'PREVISIONE',
   none: 'NON ARRIVATA',
+  beyond: 'FINE PREVISIONE',
+  past: 'RADAR: SOLO 2 ORE',
   loading: 'CARICO…',
 }
 
@@ -28,8 +31,8 @@ function RainStrip({ info }) {
         <b className="text-paper">{info?.here?.text || 'Cerco la pioggia qui attorno…'}</b>
         {info?.motion && <span className="pl-2.5 text-fog">{info.motion}</span>}
       </span>
-      <span className={`ml-auto flex-none rounded px-1.5 py-0.5 text-[calc(9px*var(--fs))] font-bold tracking-wider ${kind === 'radar' ? 'bg-phos/15 text-phos' : kind === 'none' ? 'bg-warn/15 text-warn' : 'bg-raised text-fog'}`}>
-        {RAIN_KIND[kind]}
+      <span className={`ml-auto flex-none rounded px-1.5 py-0.5 text-[calc(9px*var(--fs))] font-bold tracking-wider ${kind === 'radar' ? 'bg-phos/15 text-phos' : kind === 'none' || kind === 'beyond' ? 'bg-warn/15 text-warn' : 'bg-raised text-fog'}`}>
+        {info?.waiting ? 'CARICO…' : RAIN_KIND[kind]}
       </span>
       {/* Stessi colori per radar e previsione */}
       <span title="Dalla pioggia debole alla forte" className="flex-none">
@@ -76,12 +79,22 @@ export default function WeatherTimeline() {
       return undefined
     }
     lastTickRef.current = performance.now()
+    let held = 0
     const tick = (now) => {
       const dt = now - lastTickRef.current
       lastTickRef.current = now
       // playSpeed = ore per secondo. L'ora si rilegge ogni volta dallo store:
       // quella della chiusura resterebbe ferma (prima il PLAY non avanzava)
-      const next = useAppStore.getState().timeOffset + (dt / 1000) * (fine ? FINE_SPEED : playSpeed)
+      // La pioggia di quell'ora sta arrivando: il PLAY aspetta, ma non per sempre
+      const st = useAppStore.getState()
+      if (st.layers.rain && st.rainInfo?.waiting) {
+        held += dt
+        if (held < MAX_HOLD_MS) {
+          rafRef.current = requestAnimationFrame(tick)
+          return
+        }
+      } else held = 0
+      const next = st.timeOffset + (dt / 1000) * (fine ? FINE_SPEED : playSpeed)
       setTimeOffset(Math.min(max, next))
       if (next >= max) {
         setIsPlaying(false)

@@ -835,9 +835,13 @@ export default function MapView({
     if (!mapReady || !map || !layers.rain) return undefined
     const layer = new RainLayer(map, { onInfo: (rainInfo) => useAppStore.setState({ rainInfo }) })
     rainRef.current = layer
-    layer.setTime(useAppStore.getState().timeOffset)
     // Fuori da React: il cursore in PLAY cambia a ogni fotogramma
-    const stop = useAppStore.subscribe((s) => layer.setTime(s.timeOffset))
+    const follow = (s) => {
+      layer.setMode({ long: !s.rainFine, playing: s.isPlaying ? (s.rainFine ? 1 : s.playSpeed) : 0 })
+      layer.setTime(s.timeOffset)
+    }
+    follow(useAppStore.getState())
+    const stop = useAppStore.subscribe(follow)
     return () => {
       stop()
       layer.remove()

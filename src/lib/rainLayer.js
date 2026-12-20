@@ -1,6 +1,6 @@
 import L from 'leaflet'
 import { cardinal } from './geo.js'
-import { MODEL_WET_MM, drawModel, fieldAt, hoursAt, modelBox, modelHour, modelHourReady, morph } from './rainModel.js'
+import { MODEL_WET_MM, drawModel, fieldAt, hoursAt, modelBox, modelHour, modelHourAbsent, modelHourReady, morph, prepareMotion } from './rainModel.js'
 import { drawAhead, radarFrames, radarMosaic, rainGrid, rainMotion, rateOf } from './rainRadar.js'
 
 /*
@@ -11,8 +11,12 @@ import { drawAhead, radarFrames, radarMosaic, rainGrid, rainMotion, rateOf } fro
  * - poi il modello (rainModel.js), fino a tre giorni. Il passaggio è breve:
  *   due immagini diverse mezze trasparenti fanno solo nebbia.
  * Dove la pioggia è poco prevedibile il radar cede il posto al modello prima.
- * Tutto su un canvas solo, agganciato a una zona più larga della vista: il
- * cursore scorre senza scaricare niente di nuovo.
+ * Tutto su un canvas solo, agganciato a una zona più larga della vista.
+ *
+ * Il disegno non aspetta mai: usa quello che c'è e, se manca qualcosa, lo
+ * chiede e ridisegna quando arriva. (Prima ogni passo del cursore annullava il
+ * disegno precedente: a 12 ore al secondo non ne finiva uno.) Le ore si
+ * scaricano in anticipo; se il PLAY le raggiunge aspetta lui (`waiting`).
  */
 
 const TILE = 256
@@ -29,6 +33,8 @@ const fadeFor = (q) => (q >= 0.6 ? { full: 75, gone: 90 } : q >= 0.35 ? { full: 
 const WET_MM = 0.3
 const AHEAD_H = 12 // quanto avanti si cerca la pioggia sul punto
 const PRELOAD_H = 6
+const LONG_H = 73 // scala a tre giorni
+const PARALLEL = 6 // il massimo che il browser apre verso lo stesso server
 
 const lonOf = (x, n) => (x / n) * 360 - 180
 const latOf = (y, n) => (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / n))) * 180) / Math.PI
@@ -74,16 +80,19 @@ const hhmm = (ms) => new Date(ms).toLocaleTimeString('it-IT', { hour: '2-digit',
 const strength = (mm) => (mm >= 10 ? 'forte' : mm >= 2.5 ? 'moderata' : 'debole')
 
 export class RainLayer {
-  /** onInfo({ kind, t, motion, here, failed }) a ogni cambio, per la barra del tempo */
+  /** onInfo({ kind, waiting, motion, here }) a ogni cambio, per la barra del tempo */
   constructor(map, { onInfo }) {
     this.map = map
     this.onInfo = onInfo
     this.offsetH = 0
+    this.playing = 0 // ore al secondo del PLAY, 0 da fermo
+    this.long = false
     this.point = null
     this.frames = []
     this.mosaics = new Map() // istante → canvas | promessa
     this.region = null
     this.motion = null
+    this.asked = new Set()
     this.dead = false
     if (!map.getPane('rainPane')) map.createPane('rainPane').style.zIndex = 380 // sopra carte e isobate, sotto le rotte
     this._move = () => this.place()
@@ -108,6 +117,17 @@ export class RainLayer {
     if (offsetH === this.offsetH) return
     this.offsetH = offsetH
     this.draw()
+  }
+
+  /** Scala a tre giorni (si scaricano tutte le ore) e velocità del PLAY */
+  setMode({ long, playing }) {
+    const stopped = this.playing && !playing
+    this.playing = playing
+    if (long !== this.long) {
+      this.long = long
+      if (long) this.preload()
+    }
+    if (stopped) this.draw() // da fermo il passo torna fine
   }
 
   /** Dove si è (GPS) o null: allora vale il centro della carta */
@@ -141,7 +161,8 @@ export class RainLayer {
     this.box = modelBox(next)
     this.mosaics = new Map()
     this.motion = null
-    this.modelCanvas = null
+    this.painted = null
+    this.asked = new Set()
     this.overlay?.remove()
     this.overlay = new CanvasOverlay('', [[next.south, next.west], [next.north, next.east]], { pane: 'rainPane', opacity: 0.7, interactive: false, attribution: '© RainViewer · Deutscher Wetterdienst' }).addTo(this.map)
     const c = this.overlay.getElement()
@@ -186,18 +207,41 @@ export class RainLayer {
       const motion = grids.length > 1 ? await rainMotion(grids, region.kmPerPx, () => !stale()) : null
       if (stale()) return
       this.motion = motion
+      this.describe()
       this.draw()
     }
-    if (!this.box) return
-    const h0 = Math.ceil(Date.now() / HOUR)
-    for (let h = 0; h <= PRELOAD_H; h++) {
-      await modelHour(this.box, (h0 + h) * HOUR)
-      if (stale()) return
-      if (h === 0 || h === PRELOAD_H) this.draw()
+    await this.preload()
+  }
+
+  // Le ore del modello in anticipo, le più vicine prima, e il movimento tra l'una e l'altra
+  async preload() {
+    const { region, box } = this
+    if (!box) return
+    const token = (this.preloading = {})
+    const stale = () => this.dead || region !== this.region || token !== this.preloading
+    const h0 = Math.floor(Date.now() / HOUR)
+    const n = (this.long ? LONG_H : AHEAD_H) + 2
+    const got = []
+    let next = 0
+    const worker = async () => {
+      while (next < n && !stale()) {
+        const k = next++
+        got[k] = await modelHour(box, (h0 + k) * HOUR)
+        if (stale()) return
+        if (k === PRELOAD_H || k === AHEAD_H) this.describe()
+        this.arrived()
+      }
     }
-    // Il resto serve solo a dire se e quando piove sul punto
-    await Promise.all(Array.from({ length: AHEAD_H - PRELOAD_H }, (_, i) => modelHour(this.box, (h0 + PRELOAD_H + 1 + i) * HOUR)))
-    if (!stale()) this.describe()
+    await Promise.all(Array.from({ length: PARALLEL }, worker))
+    for (let k = 1; k < n && !stale(); k++) if (got[k - 1] && got[k]) await prepareMotion(got[k - 1], got[k])
+    if (stale()) return
+    this.describe()
+    this.draw()
+  }
+
+  // È arrivato qualcosa che il disegno aspettava
+  arrived() {
+    if (this.waiting) this.draw()
   }
 
   // Quanto conta il radar a `t`: 1 solo lui, 0 solo il modello
@@ -209,15 +253,58 @@ export class RainLayer {
     return Math.max(0, Math.min(1, (f.gone - m) / (f.gone - f.full)))
   }
 
-  async draw() {
+  draw() {
     const { region, overlay, frames } = this
-    if (!region || !overlay) return
-    const run = (this.run = (this.run || 0) + 1)
+    if (!region || !overlay || this.dead) return
     const t = Date.now() + this.offsetH * HOUR
     const last = frames[frames.length - 1]
-    const canvas = overlay.getElement()
-    const ctx = canvas.getContext('2d')
-    const paint = (layers) => {
+
+    // Passato: l'immagine di quell'ora, o intanto la più vicina già pronta
+    if (last && t <= last.t + 5 * MIN) {
+      if (t < frames[0].t - 10 * MIN) return this.paint('prima', [], 'past', t)
+      const near = (list) => list.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a))
+      const want = near(frames)
+      const have = frames.filter((f) => this.ready(f.t))
+      if (!this.ready(want.t)) this.mosaic(want).then((c) => c && region === this.region && this.draw())
+      if (!have.length) return
+      const f = near(have)
+      return this.paint(`radar ${f.t}`, [{ img: this.ready(f.t), alpha: 1 }], 'radar', f.t)
+    }
+
+    const wr = this.radarWeight(t)
+    const layers = []
+    let key = ''
+    if (wr > 0) {
+      const h = (Math.round((t - last.t) / MIN / 5) * 5) / 60 // a passi di 5 minuti: in PLAY non si ridisegna a ogni fotogramma
+      layers.push({ img: this.ready(last.t), alpha: wr, hours: h })
+      key = `${last.t}+${h} ${wr.toFixed(2)} ${this.motion ? 1 : 0} `
+    }
+    if (wr >= 1) return this.paint(key, layers, 'nowcast', t)
+
+    // In PLAY veloce passi più lunghi: una ventina di disegni al secondo bastano
+    const step = (this.playing >= 12 ? 30 : this.playing >= 6 ? 20 : 10) * MIN
+    const m = this.modelAt(Math.round(t / step) * step)
+    if (m === undefined) {
+      // Sta arrivando: resta il disegno di prima e il PLAY aspetta
+      if (!this.waiting) this.tell(this.kind || 'loading', this.shownT ?? t, true)
+      return undefined
+    }
+    if (m === null) {
+      clearTimeout(this.retry)
+      this.retry = setTimeout(() => this.draw(), 10000) // non arrivata: si riprova finché la si guarda
+      const over = this.box && hoursAt(Math.round(t / step) * step).some((h) => modelHourAbsent(this.box, h.end))
+      return this.paint(`${key}niente`, layers, wr >= 0.5 ? 'nowcast' : over ? 'beyond' : 'none', t)
+    }
+    layers.push({ img: m.canvas, alpha: 1 - wr, fit: true })
+    return this.paint(key + m.key, layers, wr >= 0.5 ? 'nowcast' : 'model', t)
+  }
+
+  // Disegna solo se è cambiato qualcosa
+  paint(key, layers, kind, t) {
+    if (key !== this.painted) {
+      this.painted = key
+      const canvas = this.overlay.getElement()
+      const ctx = canvas.getContext('2d')
       ctx.clearRect(0, 0, canvas.width, canvas.height)
       for (const { img, alpha, hours = 0, fit } of layers) {
         ctx.globalAlpha = alpha
@@ -227,68 +314,72 @@ export class RainLayer {
       }
       ctx.globalAlpha = 1
     }
-
-    // Passato: l'immagine di quell'ora (intanto la più vicina già pronta)
-    if (last && t <= last.t + 5 * MIN) {
-      const near = (list) => list.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a))
-      const want = near(frames)
-      if (!this.ready(want.t)) {
-        const have = frames.filter((f) => this.ready(f.t))
-        if (have.length) paint([{ img: this.ready(near(have).t), alpha: 1 }])
-        await this.mosaic(want)
-        if (run !== this.run || this.dead) return
-      }
-      if (this.ready(want.t)) paint([{ img: this.ready(want.t), alpha: 1 }])
-      return this.tell('radar', want.t)
-    }
-
-    const wr = this.radarWeight(t)
-    const layers = []
-    if (wr > 0) {
-      const h = (Math.round((t - last.t) / MIN / 5) * 5) / 60 // a passi di 5 minuti: in PLAY non si ridisegna a ogni fotogramma
-      layers.push({ img: this.ready(last.t), alpha: wr, hours: h })
-    }
-    let model = true
-    if (wr < 1) {
-      // Mentre arriva l'ora nuova resta il disegno di prima
-      const img = await this.modelAt(Math.round(t / (10 * MIN)) * 10 * MIN)
-      if (run !== this.run || this.dead || region !== this.region) return
-      if (img) layers.push({ img, alpha: 1 - wr, fit: true })
-      else model = false
-    }
-    paint(layers)
-    if (!model) this.again()
-    this.tell(wr >= 0.5 ? 'nowcast' : model ? 'model' : 'none', t)
+    this.tell(kind, t)
   }
 
-  // Previsione non arrivata: si riprova finché la si sta guardando
-  again() {
-    clearTimeout(this.retry)
-    this.retry = setTimeout(() => !this.dead && this.draw(), 10000)
+  // Un solo avviso per cosa attesa, anche se il disegno la richiede cento volte
+  once(what, start, done) {
+    const key = what.end ?? what
+    if (this.asked.has(key)) return
+    const { region, asked } = this
+    asked.add(key)
+    start().then(() => {
+      asked.delete(key)
+      if (region === this.region && !this.dead) done()
+    })
   }
 
-  async modelAt(t) {
-    if (!this.box) return null
-    if (this.modelCanvas?.t === t) return this.modelCanvas.canvas
+  // Il modello a `t`: { canvas, key }, undefined se un'ora sta arrivando, null se non è arrivata
+  modelAt(t) {
     const { region, box } = this
-    const hours = hoursAt(t)
-    const fields = await Promise.all(hours.map((h) => modelHour(box, h.end)))
-    if (fields.some((f) => !f) || region !== this.region) return null
-    const parts = await morph(fields.map((field, i) => ({ field, w: hours[i].w })))
-    if (region !== this.region) return null
-    const canvas = document.createElement('canvas')
-    canvas.width = region.nx * MODEL_PX
-    canvas.height = region.ny * MODEL_PX
-    const lons = Float64Array.from({ length: canvas.width }, (_, x) => lonOf(region.x0 + (x + 0.5) / MODEL_PX, region.n))
-    drawModel(canvas, parts, (y) => latOf(region.y0 + (y + 0.5) / MODEL_PX, region.n), (x) => lons[x])
-    this.modelCanvas = { t, canvas }
-    return canvas
+    if (!box) return null
+    let hours = hoursAt(t).map((h) => ({ ...h, field: modelHourReady(box, h.end) }))
+    const missing = hours.filter((h) => h.field === undefined)
+    if (missing.length) {
+      for (const h of missing) this.once(h, () => modelHour(box, h.end), () => this.arrived())
+      return undefined
+    }
+    if (hours.some((h) => h.field === null)) {
+      for (const h of hours) if (h.field === null) modelHour(box, h.end) // scaduto il tempo, riprova
+      return null
+    }
+    let parts = morph(hours.map((h) => ({ field: h.field, w: h.w })))
+    if (!parts) {
+      // Movimento non ancora calcolato: l'ora più vicina, netta, e si rifà quando c'è
+      const [a, b] = hours
+      this.once(a.field, () => prepareMotion(a.field, b.field), () => !this.playing && this.draw())
+      hours = [a.w >= b.w ? a : b]
+      parts = [{ field: hours[0].field, w: 1 }]
+    }
+    const key = hours.length > 1 ? `m${t}` : `h${hours[0].end}`
+    if (this.modelCanvas?.key === key && this.modelCanvas.region === region) return this.modelCanvas
+    // Sempre lo stesso foglio: uno nuovo a ogni passo riempiva la memoria dell'iPad
+    const canvas = this.modelCanvas?.canvas || document.createElement('canvas')
+    if (this.modelCanvas?.region !== region) {
+      canvas.width = region.nx * MODEL_PX
+      canvas.height = region.ny * MODEL_PX
+      this.lons = Float64Array.from({ length: canvas.width }, (_, x) => lonOf(region.x0 + (x + 0.5) / MODEL_PX, region.n))
+      this.lats = Float64Array.from({ length: canvas.height }, (_, y) => latOf(region.y0 + (y + 0.5) / MODEL_PX, region.n))
+    }
+    drawModel(canvas, parts, this.lats, this.lons)
+    this.modelCanvas = { key, canvas, region }
+    return this.modelCanvas
   }
 
-  tell(kind, t) {
+  tell(kind, t, waiting = false) {
     this.kind = kind
     this.shownT = t
-    this.describe()
+    this.waiting = waiting
+    this.send()
+  }
+
+  // Alla barra solo quando cambia qualcosa: in PLAY passa di qui a ogni fotogramma
+  send() {
+    const info = { kind: this.kind || 'loading', waiting: !!this.waiting, motion: this.motionText ?? null, here: this.hereInfo ?? null }
+    const key = JSON.stringify(info)
+    if (key === this.sent) return
+    this.sent = key
+    this.onInfo(info)
   }
 
   // mm/ora sul punto col radar portato avanti: il massimo entro ~2 km
@@ -355,10 +446,12 @@ export class RainLayer {
       const kn = (Math.hypot(v.vx, v.vy) * r.kmPerPx) / 1.852
       if (v.quality > 0) motion = kn >= 4 ? `Qui va verso ${cardinal((Math.atan2(v.vx, -v.vy) * 180) / Math.PI)} a ${Math.round(kn)} kn` : 'Qui è quasi ferma'
     }
+    this.motionText = motion
     // Solo le ore già arrivate: qui non si scarica e non si aspetta
     const fields = new Map()
     const h0 = Math.floor(Date.now() / HOUR)
     for (let h = 0; this.box && h <= AHEAD_H + 1; h++) fields.set((h0 + h) * HOUR, modelHourReady(this.box, (h0 + h) * HOUR))
-    this.onInfo({ kind: this.kind || 'loading', t: this.shownT ?? null, motion, here: this.region ? this.forecastHere(fields) : null })
+    this.hereInfo = this.region ? this.forecastHere(fields) : null
+    this.send()
   }
 }

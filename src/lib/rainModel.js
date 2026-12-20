@@ -26,10 +26,15 @@ const KEEP_MS = 2 * HOUR
 const RUN_EVERY = 6 * HOUR // corse alle 00, 06, 12 e 18 UTC, pronte dopo 3-5 ore
 const RUN_CHECK_MS = 20 * 60000
 const RETRY_MS = 8000 // dopo un errore; ogni richiesta ha già un secondo tentativo
-const MAX_FIELDS = 40
+const MAX_FIELDS = 110 // tre giorni e un po'
 
-// TIFF non compresso con numeri in virgola mobile (quello che manda il server)
-export function readFloatTiff(buf) {
+// Compressi pesano 13 volte meno (tre giorni: 1 MB invece di 12). Safari li
+// apre dalla 16.4; prima si chiedono interi
+const CAN_INFLATE = typeof DecompressionStream !== 'undefined'
+const inflate = (bytes) => new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer()
+
+// TIFF con numeri in virgola mobile, compresso (deflate) o no
+export async function readFloatTiff(buf) {
   const v = new DataView(buf)
   const le = v.getUint16(0) === 0x4949
   if (!le && v.getUint16(0) !== 0x4d4d) throw new Error('non è un TIFF')
@@ -50,25 +55,29 @@ export function readFloatTiff(buf) {
   const width = tags[256][0]
   const height = tags[257][0]
   const bits = tags[258][0]
-  if ((tags[259]?.[0] ?? 1) !== 1 || (bits !== 64 && bits !== 32)) throw new Error('TIFF non previsto')
+  const zip = [8, 32946].includes(tags[259]?.[0])
+  if ((!zip && (tags[259]?.[0] ?? 1) !== 1) || (tags[317]?.[0] ?? 1) !== 1 || (bits !== 64 && bits !== 32)) throw new Error('TIFF non previsto')
   const bytes = bits / 8
   const values = new Float32Array(width * height)
   const tiled = !!tags[324]
   const bw = tiled ? tags[322][0] : width
   const bh = tiled ? tags[323][0] : tags[278]?.[0] ?? height
   const offsets = tags[324] || tags[273]
+  const sizes = tags[325] || tags[279]
   const across = Math.ceil(width / bw)
-  offsets.forEach((off, k) => {
+  for (let k = 0; k < offsets.length; k++) {
+    const d = zip ? new DataView(await inflate(buf.slice(offsets[k], offsets[k] + sizes[k]))) : v
+    const off = zip ? 0 : offsets[k]
     const x0 = (k % across) * bw
     const y0 = Math.floor(k / across) * bh
     for (let y = 0; y < bh && y0 + y < height; y++) {
       for (let x = 0; x < bw && x0 + x < width; x++) {
         const p = off + (y * bw + x) * bytes
-        const n = bytes === 8 ? v.getFloat64(p, le) : v.getFloat32(p, le)
+        const n = bytes === 8 ? d.getFloat64(p, le) : d.getFloat32(p, le)
         values[(y0 + y) * width + x0 + x] = n > 0 && n < 1000 ? n : 0
       }
     }
-  })
+  }
   // Posizione: matrice intera (GeoServer), o passo e punto di aggancio
   const m = tags[34264]
   if (m) return { width, height, values, west: m[3], north: m[7], dx: m[0], dy: -m[5] }
@@ -93,7 +102,7 @@ export function modelBox({ west, south, east, north }) {
 const isTiff = (buf) => buf.byteLength > 8 && [0x4949, 0x4d4d].includes(new DataView(buf).getUint16(0))
 
 function request(box, endMs, run, extra = {}) {
-  const q = new URLSearchParams({ service: 'WCS', version: '2.0.1', request: 'GetCoverage', coverageId: COVERAGE, format: 'image/tiff', ...extra })
+  const q = new URLSearchParams({ service: 'WCS', version: '2.0.1', request: 'GetCoverage', coverageId: COVERAGE, format: 'image/tiff', ...(CAN_INFLATE ? { compression: 'DEFLATE' } : {}), ...extra })
   q.append('subset', `Long(${box.west},${box.east})`)
   q.append('subset', `Lat(${box.south},${box.north})`)
   q.append('subset', `time("${new Date(endMs).toISOString()}")`)
@@ -101,7 +110,7 @@ function request(box, endMs, run, extra = {}) {
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS)
   return fetch(`${WCS}?${q}`, { signal: ctrl.signal })
-    .then((r) => (r.ok || r.status < 500 ? r.arrayBuffer() : Promise.reject(new Error(`DWD ${r.status}`))))
+    .then((r) => (r.ok || r.status === 400 || r.status === 404 ? r.arrayBuffer() : Promise.reject(new Error(`DWD ${r.status}`))))
     .finally(() => clearTimeout(timer))
 }
 
@@ -132,22 +141,35 @@ function latestRun(box) {
   return entry.promise
 }
 
-/** Campo dell'ora che finisce a `endMs`, se è già arrivato; non scarica niente. */
+/** Campo dell'ora che finisce a `endMs` senza scaricare: undefined se non c'è ancora, null se non è arrivato. */
 export function modelHourReady(box, endMs) {
-  return fields.get(`${box.west},${box.south},${box.east},${box.north}|${endMs}`)?.field || null
+  return fields.get(`${box.west},${box.south},${box.east},${box.north}|${endMs}`)?.field
+}
+
+/** Il server ha risposto che quell'ora non c'è (oltre la fine del modello). */
+export function modelHourAbsent(box, endMs) {
+  return !!fields.get(`${box.west},${box.south},${box.east},${box.north}|${endMs}`)?.absent
 }
 
 /** Campo dell'ora che finisce a `endMs` (ora intera). null se non si scarica. */
 export function modelHour(box, endMs) {
   const key = `${box.west},${box.south},${box.east},${box.north}|${endMs}`
   const hit = fields.get(key)
-  if (hit && Date.now() - hit.at < (hit.field === null ? RETRY_MS : KEEP_MS)) return hit.promise
+  if (hit && Date.now() - hit.at < (hit.absent ? RUN_CHECK_MS : hit.field === null ? RETRY_MS : KEEP_MS)) return hit.promise
   // Vista larga (mezza Europa): un punto su due o su quattro basta
   const wide = Math.max(box.east - box.west, box.north - box.south)
   const extra = wide > 14 ? { scaleFactor: wide > 28 ? '0.25' : '0.5' } : {}
-  const entry = { at: Date.now(), field: undefined }
+  // Riprovando resta "non arrivata": il PLAY non si ferma ad aspettarla di nuovo
+  const entry = { at: Date.now(), field: hit?.field === null ? null : undefined, absent: false }
+  // Il modello arriva a 78 ore dalla sua corsa: le ultime dei tre giorni possono
+  // non esserci ancora, e il server risponde con un testo. Riprovare non serve
+  const read = (buf) => {
+    if (isTiff(buf)) return readFloatTiff(buf)
+    entry.absent = true
+    return null
+  }
   entry.promise = latestRun(box)
-    .then((r) => (r === null ? Promise.reject(new Error('nessuna corsa')) : twice(() => request(box, endMs, r, extra).then(readFloatTiff))))
+    .then((r) => (r === null ? Promise.reject(new Error('nessuna corsa')) : twice(() => request(box, endMs, r, extra).then(read))))
     .catch(() => null)
     .then((f) => (entry.field = f))
   fields.set(key, entry)
@@ -163,20 +185,44 @@ export function hoursAt(ms) {
   return [{ end: k * HOUR, w: 1 - w }, { end: (k + 1) * HOUR, w }].filter((h) => h.w > 0.02)
 }
 
-// Movimento tra due ore: lo stesso confronto del radar, sulle maglie del modello
-const motions = new WeakMap() // campo → Map(campo dopo → promessa)
-function motionBetween(a, b) {
-  if (!motions.has(a)) motions.set(a, new Map())
-  const known = motions.get(a)
-  if (!known.has(b)) {
-    const grid = (f) => {
-      let wet = 0
-      const v = Float32Array.from(f.values, (mm) => (mm >= 0.3 ? (wet++, Math.log(1 + mm * 3)) : 0))
-      return { w: f.width, h: f.height, v, wet }
+// Movimento tra due ore: lo stesso confronto del radar, su maglie doppie
+// (~14 km: qualche millisecondo invece di trecento)
+const COARSE = 2
+const motions = new WeakMap() // campo → { next, promise, motion (undefined = in calcolo) }
+function coarse(f) {
+  const w = Math.floor(f.width / COARSE)
+  const h = Math.floor(f.height / COARSE)
+  const v = new Float32Array(w * h)
+  let wet = 0
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const p = y * COARSE * f.width + x * COARSE
+      const mm = (f.values[p] + f.values[p + 1] + f.values[p + f.width] + f.values[p + f.width + 1]) / 4
+      if (mm >= 0.3) {
+        v[y * w + x] = Math.log(1 + mm * 3)
+        wet++
+      }
     }
-    known.set(b, rainMotion([{ t: 0, grid: grid(a) }, { t: HOUR, grid: grid(b) }], (a.dy * 111.2) / CELL).catch(() => null))
   }
-  return known.get(b)
+  return { w, h, v, wet }
+}
+/**
+ * Calcola (una volta) il movimento tra due ore vicine. Se è già in calcolo si
+ * aspetta quello: tornando subito, chi ridisegna "quando è pronto" girava a
+ * vuoto all'infinito e non lo lasciava mai finire.
+ */
+export function prepareMotion(a, b) {
+  const known = motions.get(a)
+  if (known?.next === b) return known.promise
+  const entry = { next: b, motion: undefined }
+  motions.set(a, entry)
+  const grids = [{ t: 0, grid: coarse(a) }, { t: HOUR, grid: coarse(b) }]
+  entry.promise = rainMotion(grids, (a.dy * 111.2 * COARSE) / CELL, undefined, 32)
+    .catch(() => null)
+    .then((m) => {
+      entry.motion = m
+    })
+  return entry.promise
 }
 
 const MESH = 8 // maglie tra due punti del movimento: in mezzo si interpola
@@ -188,9 +234,9 @@ function shifted(f, motion, hours) {
   const uy = new Float32Array(mw * mh)
   for (let j = 0; j < mh; j++) {
     for (let i = 0; i < mw; i++) {
-      const m = motion.at(i * MESH * CELL, j * MESH * CELL)
-      ux[j * mw + i] = (m.vx / CELL) * hours
-      uy[j * mw + i] = (m.vy / CELL) * hours
+      const m = motion.at((i * MESH * CELL) / COARSE, (j * MESH * CELL) / COARSE)
+      ux[j * mw + i] = ((m.vx * COARSE) / CELL) * hours
+      uy[j * mw + i] = ((m.vy * COARSE) / CELL) * hours
     }
   }
   const mix = (a, i, tx, ty) => (a[i] * (1 - tx) + a[i + 1] * tx) * (1 - ty) + (a[i + mw] * (1 - tx) + a[i + mw + 1] * tx) * ty
@@ -219,14 +265,16 @@ function shifted(f, motion, hours) {
 
 /**
  * Le due ore attorno a un istante portate tutte e due lì: la prima avanti, la
- * seconda indietro, così le stesse macchie si sovrappongono. parts: [{ field, w }]
+ * seconda indietro, così le stesse macchie si sovrappongono. parts: [{ field, w }].
+ * null se il movimento non è ancora calcolato (prepareMotion).
  */
-export async function morph(parts) {
+export function morph(parts) {
   if (parts.length < 2) return parts
   const [a, b] = parts
-  const motion = await motionBetween(a.field, b.field)
-  if (!motion) return parts
-  return [{ field: shifted(a.field, motion, b.w), w: a.w }, { field: shifted(b.field, motion, -a.w), w: b.w }]
+  const known = motions.get(a.field)
+  if (known?.next !== b.field || known.motion === undefined) return null
+  if (!known.motion) return parts
+  return [{ field: shifted(a.field, known.motion, b.w), w: a.w }, { field: shifted(b.field, known.motion, -a.w), w: b.w }]
 }
 
 /** mm/ora in un punto del campo, interpolato */
@@ -259,29 +307,56 @@ const STEPS = [
   [50, 185, 25, 150, 255],
 ]
 
+const PALETTE = Uint32Array.from(STEPS, ([, r, g, b, a]) => ((a << 24) | (b << 16) | (g << 8) | r) >>> 0)
 /**
- * Disegna i campi sfumati [{ field, w }] su un canvas in Mercatore.
- * latAt(y), lonAt(x): coordinate dei pixel.
+ * Disegna i campi [{ field, w }] (stessa griglia) su un canvas in Mercatore.
+ * lats, lons: coordinate delle righe e delle colonne. Gli indici si calcolano
+ * una volta per riga e colonna: si ridisegna a ogni passo del cursore.
  */
-export function drawModel(canvas, parts, latAt, lonAt) {
+export function drawModel(canvas, parts, lats, lons) {
   const { width, height } = canvas
+  const { width: fw, height: fh, west, north, dx, dy } = parts[0].field
+  const axis = (n, pos, size) => {
+    const i0 = new Int32Array(n)
+    const t = new Float32Array(n)
+    for (let i = 0; i < n; i++) {
+      const p = pos(i)
+      const inside = p >= -0.5 && p <= size - 0.5
+      i0[i] = inside ? Math.max(0, Math.min(size - 2, Math.floor(p))) : -1
+      t[i] = Math.max(0, Math.min(1, p - i0[i]))
+    }
+    return { i0, t }
+  }
+  const X = axis(width, (x) => (lons[x] - west) / dx - 0.5, fw)
+  const Y = axis(height, (y) => (north - lats[y]) / dy - 0.5, fh)
+  // Un campo solo: le due ore pesate insieme
+  let v = parts[0].field.values
+  if (parts.length > 1 || parts[0].w !== 1) {
+    v = new Float32Array(fw * fh)
+    for (const p of parts) for (let i = 0; i < v.length; i++) v[i] += p.field.values[i] * p.w
+  }
   const ctx = canvas.getContext('2d')
   const img = ctx.createImageData(width, height)
-  const d = img.data
+  const out = new Uint32Array(img.data.buffer)
   for (let y = 0; y < height; y++) {
-    const lat = latAt(y)
+    if (Y.i0[y] < 0) continue
+    const row = Y.i0[y] * fw
+    const ty = Y.t[y]
     for (let x = 0; x < width; x++) {
-      let mm = 0
-      for (const p of parts) mm += p.w * fieldAt(p.field, lat, lonAt(x))
+      const c = X.i0[x]
+      if (c < 0) continue
+      const i = row + c
+      const a = v[i]
+      const b = v[i + 1]
+      const e = v[i + fw]
+      const f = v[i + fw + 1]
+      if (a < MODEL_WET_MM && b < MODEL_WET_MM && e < MODEL_WET_MM && f < MODEL_WET_MM) continue
+      const tx = X.t[x]
+      const mm = (a * (1 - tx) + b * tx) * (1 - ty) + (e * (1 - tx) + f * tx) * ty
       if (mm < MODEL_WET_MM) continue
       let k = 0
       while (k < STEPS.length - 1 && mm >= STEPS[k + 1][0]) k++
-      const c = STEPS[k]
-      const o = (y * width + x) * 4
-      d[o] = c[1]
-      d[o + 1] = c[2]
-      d[o + 2] = c[3]
-      d[o + 3] = c[4]
+      out[y * width + x] = PALETTE[k]
     }
   }
   ctx.putImageData(img, 0, 0)

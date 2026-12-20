@@ -101,13 +101,13 @@ export function rainGrid(canvas) {
 }
 
 // Somiglianza (0–1) tra a spostata di (dx, dy) celle e b, nella finestra
-function match(a, b, dx, dy, x0, y0) {
+function match(a, b, dx, dy, x0, y0, win) {
   let ab = 0
   let aa = 0
   let bb = 0
   const { w, h } = a
-  const yEnd = Math.min(h, y0 + WINDOW, h + dy)
-  const xEnd = Math.min(w, x0 + WINDOW, w + dx)
+  const yEnd = Math.min(h, y0 + win, h + dy)
+  const xEnd = Math.min(w, x0 + win, w + dx)
   for (let y = Math.max(0, y0, dy); y < yEnd; y++) {
     for (let x = Math.max(0, x0, dx); x < xEnd; x++) {
       const p = a.v[(y - dy) * w + x - dx]
@@ -121,15 +121,15 @@ function match(a, b, dx, dy, x0, y0) {
   return aa && bb ? ab / Math.sqrt(aa * bb) : 0
 }
 
-const wetCells = (g, x0, y0) => {
+const wetCells = (g, x0, y0, win) => {
   let n = 0
-  for (let y = y0; y < Math.min(g.h, y0 + WINDOW); y++) for (let x = x0; x < Math.min(g.w, x0 + WINDOW); x++) if (g.v[y * g.w + x] > 0) n++
+  for (let y = y0; y < Math.min(g.h, y0 + win); y++) for (let x = x0; x < Math.min(g.w, x0 + win); x++) if (g.v[y * g.w + x] > 0) n++
   return n
 }
-const starts = (size) => {
+const starts = (size, win) => {
   const out = []
-  for (let i = 0; i + WINDOW < size; i += WINDOW / 2) out.push(i)
-  return [...out, Math.max(0, size - WINDOW)]
+  for (let i = 0; i + win < size; i += win / 2) out.push(i)
+  return [...out, Math.max(0, size - win)]
 }
 
 /**
@@ -138,7 +138,7 @@ const starts = (size) => {
  * seguire. grids: [{ t, grid }] a distanze uguali, dalla più vecchia. Tra una
  * finestra e l'altra respira: sull'iPad la carta non si ferma.
  */
-export async function rainMotion(grids, kmPerPx, alive = () => true) {
+export async function rainMotion(grids, kmPerPx, alive = () => true, win = WINDOW) {
   const pairs = []
   for (let i = 1; i < grids.length; i++) pairs.push([grids[i - 1].grid, grids[i].grid])
   if (!pairs.length) return null
@@ -146,11 +146,13 @@ export async function rainMotion(grids, kmPerPx, alive = () => true) {
   const lim = Math.max(3, Math.ceil((MAX_KMH * hours) / (CELL * kmPerPx)))
   const now = grids[grids.length - 1].grid
   const nodes = []
-  for (const y0 of starts(now.h)) {
-    for (const x0 of starts(now.w)) {
-      const wet = wetCells(now, x0, y0)
-      if (wet < MIN_WET) continue
-      const score = (dx, dy) => pairs.reduce((sum, [a, b]) => sum + match(a, b, dx, dy, x0, y0), 0) / pairs.length
+  const minWet = MIN_WET * (win / WINDOW) ** 2
+  let breath = performance.now()
+  for (const y0 of starts(now.h, win)) {
+    for (const x0 of starts(now.w, win)) {
+      const wet = wetCells(now, x0, y0, win)
+      if (wet < minWet) continue
+      const score = (dx, dy) => pairs.reduce((sum, [a, b]) => sum + match(a, b, dx, dy, x0, y0, win), 0) / pairs.length
       const still = score(0, 0)
       let best = { dx: 0, dy: 0, s: still }
       const look = (dx, dy) => {
@@ -160,15 +162,18 @@ export async function rainMotion(grids, kmPerPx, alive = () => true) {
       for (let dy = -lim; dy <= lim; dy += 2) for (let dx = -lim; dx <= lim; dx += 2) if (dx * dx + dy * dy <= lim * lim) look(dx, dy)
       const c = best
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) look(c.dx + dx, c.dy + dy)
-      await new Promise((r) => setTimeout(r, 0))
-      if (!alive()) return null
+      if (performance.now() - breath > 10) {
+        await new Promise((r) => setTimeout(r, 0))
+        if (!alive()) return null
+        breath = performance.now()
+      }
       if (best.s < MIN_MATCH) continue
       const moves = best.s - still >= MIN_GAIN
-      nodes.push({ x: (x0 + WINDOW / 2) * CELL, y: (y0 + WINDOW / 2) * CELL, vx: moves ? (best.dx * CELL) / hours : 0, vy: moves ? (best.dy * CELL) / hours : 0, q: best.s, wet })
+      nodes.push({ x: (x0 + win / 2) * CELL, y: (y0 + win / 2) * CELL, vx: moves ? (best.dx * CELL) / hours : 0, vy: moves ? (best.dy * CELL) / hours : 0, q: best.s, wet })
     }
   }
   if (!nodes.length) return null
-  const r2 = ((WINDOW / 2) * CELL) ** 2
+  const r2 = ((win / 2) * CELL) ** 2
   const at = (x, y) => {
     let w = 0
     let vx = 0
