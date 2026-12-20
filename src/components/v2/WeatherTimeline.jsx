@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useAppFields, useAppStore } from '../../store/useAppStore.js'
+import { startPlayLog } from '../../lib/playLog.js'
 import { CloudRain, Play, Pause, SkipBack, SkipForward, Clock } from 'lucide-react'
 
 /*
@@ -87,6 +88,8 @@ export default function WeatherTimeline() {
     lastTickRef.current = performance.now()
     let held = 0
     let heldAt = -1 // ore arrivate all'ultimo controllo
+    const { timeOffset: from, layers } = useAppStore.getState()
+    const log = layers.rain ? startPlayLog({ speed: fine ? FINE_SPEED : playSpeed, from, layers: Object.keys(layers).filter((k) => layers[k]) }) : null
     const tick = (now) => {
       const dt = now - lastTickRef.current
       if (dt < MIN_STEP_MS) {
@@ -98,6 +101,7 @@ export default function WeatherTimeline() {
       // quella della chiusura resterebbe ferma (prima il PLAY non avanzava)
       // La pioggia di quell'ora sta arrivando: il PLAY aspetta, ma non per sempre
       const st = useAppStore.getState()
+      log?.frame(st.timeOffset, !!st.rainInfo?.waiting, st.rainInfo?.progress)
       if (st.layers.rain && st.rainInfo?.waiting) {
         const done = st.rainInfo.progress?.done ?? -1
         held = done !== heldAt ? 0 : held + dt
@@ -118,6 +122,7 @@ export default function WeatherTimeline() {
     rafRef.current = requestAnimationFrame(tick)
     return () => {
       if (rafRef.current) cancelAnimationFrame(rafRef.current)
+      log?.end(useAppStore.getState().timeOffset)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isPlaying, playSpeed, fine])

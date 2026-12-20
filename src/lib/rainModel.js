@@ -1,4 +1,5 @@
-import { CELL, rainMotion } from './rainRadar.js'
+import { rainMotion } from './rainJobs.js'
+import { CELL } from './rainRadar.js'
 import { storeGet, storePut, storeTrim } from './tileStore.js'
 
 /*
@@ -27,9 +28,12 @@ const COVERAGE = 'dwd__Icon-eu_reg00625_fd_sl_TOTPREC01H'
 const DOMAIN = { west: -23.5, south: 29.5, east: 62.5, north: 70.5 }
 const HOUR = 3600000
 const TIMEOUT_MS = 20000
+const FIRST_TIMEOUT_MS = 14000
+const MIN_TIMEOUT_MS = 5000
 const KEEP_MS = 2 * HOUR
 const RUN_EVERY = 6 * HOUR // corse alle 00, 06, 12 e 18 UTC, pronte dopo 3-5 ore
 const RUN_CHECK_MS = 20 * 60000
+const RUN_AGAIN_MS = 60000
 const RETRY_MS = 8000 // dopo un errore; ogni richiesta ha già un secondo tentativo
 const MAX_FIELDS = 160 // tre giorni, su due zone
 const SNAP = 4 // gradi: spostando la carta di poco la zona è la stessa, già scaricata
@@ -110,82 +114,138 @@ export function modelBox({ west, south, east, north }) {
 
 const isTiff = (buf) => buf.byteLength > 8 && [0x4949, 0x4d4d].includes(new DataView(buf).getUint16(0))
 
-function request(box, endMs, run, extra = {}) {
+// Ogni tanto il server tiene appesa una richiesta (50 secondi e poi errore) e la
+// stessa, rifatta, arriva in uno: il primo tentativo dura quattro volte il
+// solito tempo di risposta, il secondo ha tutto il tempo
+let usualMs = null
+const patience = () => (usualMs === null ? FIRST_TIMEOUT_MS : Math.max(MIN_TIMEOUT_MS, Math.min(TIMEOUT_MS, usualMs * 4)))
+
+function request(box, endMs, run, extra = {}, timeout = patience()) {
+  const began = performance.now()
   const q = new URLSearchParams({ service: 'WCS', version: '2.0.1', request: 'GetCoverage', coverageId: COVERAGE, format: 'image/tiff', ...(CAN_INFLATE ? { compression: 'DEFLATE' } : {}), ...extra })
   q.append('subset', `Long(${box.west},${box.east})`)
   q.append('subset', `Lat(${box.south},${box.north})`)
   q.append('subset', `time("${new Date(endMs).toISOString()}")`)
   q.append('subset', `REFERENCE_TIME("${new Date(run).toISOString()}")`)
   const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS)
+  const timer = setTimeout(() => ctrl.abort(), timeout)
   return fetch(`${WCS}?${q}`, { signal: ctrl.signal })
     .then((r) => (r.ok || r.status === 400 || r.status === 404 ? r.arrayBuffer() : Promise.reject(new Error(`DWD ${r.status}`))))
+    .then((buf) => {
+      const ms = performance.now() - began
+      usualMs = usualMs === null ? ms : usualMs * 0.8 + ms * 0.2
+      return buf
+    })
     .finally(() => clearTimeout(timer))
 }
 
 // In barca la rete va e viene: un errore solo non toglie la previsione
-const twice = (job) => job().catch(() => new Promise((r) => setTimeout(r, 1500)).then(job))
+const twice = (job) => job().catch(() => new Promise((r) => setTimeout(r, 300)).then(() => job(TIMEOUT_MS)))
 
-// L'ultima corsa pubblicata: si prova la più recente su un grado solo, poi
-// quelle prima. Se c'è la rete ma non risponde nessuna, null.
-let run = { at: 0, promise: null, value: null }
-function latestRun(box) {
-  if (run.promise && Date.now() - run.at < (run.value === null ? RETRY_MS : RUN_CHECK_MS)) return run.promise
-  const before = run.value
-  const entry = { at: Date.now(), value: undefined }
-  entry.promise = (async () => {
+// La corsa da chiedere, senza aspettare: quella di almeno sei ore fa è già
+// uscita. Se ce n'è una più nuova lo si chiede intanto, su un grado solo, e
+// vale dalle ore seguenti. (Chiederlo prima di scaricare erano due attese in
+// fila: col server lento il PLAY restava fermo 18 secondi.)
+let run = null
+let runCheckedAt = 0
+let runCheck = null
+const safeRun = () => Math.floor((Date.now() - RUN_EVERY) / RUN_EVERY) * RUN_EVERY
+function currentRun(box) {
+  if (run === null || run < safeRun()) run = safeRun()
+  const newest = Math.floor((Date.now() - 2 * HOUR) / RUN_EVERY) * RUN_EVERY
+  if (newest > run && !runCheck && Date.now() - runCheckedAt > RUN_CHECK_MS) {
     const probe = { west: box.west, east: box.west + 1, south: box.south, north: box.south + 1 }
-    const end = Math.ceil(Date.now() / HOUR) * HOUR
-    const newest = Math.floor((Date.now() - 2 * HOUR) / RUN_EVERY) * RUN_EVERY
-    const ok = (r) => twice(() => request(probe, end, r)).then(isTiff)
-    if (newest === before) return newest
-    // Le due più recenti insieme: la prima spesso non è ancora uscita
-    const second = newest - RUN_EVERY
-    const other = second === before ? Promise.resolve(true) : ok(second)
-    other.catch(() => {})
-    if (await ok(newest)) return newest
-    if (await other) return second
-    for (let k = 2; k < 5; k++) {
-      const r = newest - k * RUN_EVERY
-      if (r === before || (await ok(r))) return r
-    }
-    return null
-  })()
-    .catch(() => before ?? null)
-    .then((r) => (entry.value = r))
-  run = entry
-  return entry.promise
+    runCheck = request(probe, Math.ceil(Date.now() / HOUR) * HOUR, newest)
+      .then((buf) => {
+        runCheckedAt = Date.now()
+        if (isTiff(buf)) run = Math.max(run, newest)
+      })
+      .catch(() => {})
+      .finally(() => {
+        runCheck = null
+      })
+  }
+  return run
+}
+
+// Un campo già arrivato per una zona più grande che contiene questa: spostando
+// o avvicinando la carta non si riscarica niente. Mai più rado di quello giusto
+const wideOf = (box) => Math.max(box.east - box.west, box.north - box.south)
+const scaleOf = (box) => (wideOf(box) > 32 ? 4 : wideOf(box) > 20 ? 2 : 1)
+const boxes = new Map() // "zona" → zona
+function covering(box, endMs) {
+  let best = null
+  for (const b of boxes.values()) {
+    if (!contains(b, box) || scaleOf(b) > scaleOf(box)) continue
+    const f = fields.get(keyOf(b, endMs))?.field
+    if (f && (!best || f.run > best.run)) best = f
+  }
+  return best
 }
 
 /** Campo dell'ora che finisce a `endMs` senza scaricare: undefined se non c'è ancora, null se non è arrivato. */
 export function modelHourReady(box, endMs) {
-  return fields.get(keyOf(box, endMs))?.field
+  const own = fields.get(keyOf(box, endMs))?.field
+  return own || covering(box, endMs) || own
 }
+
+/** Stessa griglia: solo così due ore si possono fondere */
+export const sameGrid = (a, b) => a.width === b.width && a.height === b.height && a.west === b.west && a.north === b.north
+
+/** Secondi medi per ora scaricata, per il registro del PLAY */
+export const serverStats = { hours: 0, ms: 0, failed: 0 }
 
 /** Il server ha risposto che quell'ora non c'è (oltre la fine del modello). */
 export function modelHourAbsent(box, endMs) {
   return !!fields.get(keyOf(box, endMs))?.absent
 }
 
+// Le zone salvate: aprendo TIMONE più da vicino valgono le ore di quella grande
+const BOXES_KEY = 'timone.rainBoxes'
+const MAX_BOXES = 5
+const contains = (b, box) => b.west <= box.west && b.south <= box.south && b.east >= box.east && b.north >= box.north
+function savedBoxes() {
+  try {
+    return JSON.parse(localStorage.getItem(BOXES_KEY)) || []
+  } catch {
+    return []
+  }
+}
+function rememberBox(box) {
+  try {
+    const rest = savedBoxes().filter((b) => keyOf(b, '') !== keyOf(box, ''))
+    localStorage.setItem(BOXES_KEY, JSON.stringify([box, ...rest].slice(0, MAX_BOXES)))
+  } catch {
+    // niente da ricordare
+  }
+}
+
+async function readSaved(box, endMs) {
+  const key = keyOf(box, endMs)
+  if (fields.get(key)?.field) return true
+  try {
+    const hit = await storeGet(`rain:${key}`)
+    const r = Number(hit?.type)
+    if (!r || Date.now() - r > SAVED_OLD_MS) return false
+    const field = { ...(await readFloatTiff(hit.blob)), run: r }
+    const now = fields.get(key)
+    if (now?.field) return true
+    if (now) Object.assign(now, { field, run: r }) // la richiesta è già partita: intanto si vede questa
+    else fields.set(key, { at: 0, promise: Promise.resolve(field), field, run: r })
+    boxes.set(keyOf(box, ''), box)
+    if (run === null || run < r) run = r
+    return true
+  } catch {
+    return false // archivio non disponibile: si scarica
+  }
+}
+
 /** Le ore già sul dispositivo, pronte subito; poi modelHour chiede quelle nuove. */
 export async function savedHours(box, ends) {
+  const larger = savedBoxes().filter((b) => keyOf(b, '') !== keyOf(box, '') && contains(b, box) && scaleOf(b) <= scaleOf(box))
   await Promise.all(
     ends.map(async (endMs) => {
-      const key = keyOf(box, endMs)
-      if (fields.get(key)?.field) return
-      try {
-        const hit = await storeGet(`rain:${key}`)
-        const r = Number(hit?.type)
-        if (!r || Date.now() - r > SAVED_OLD_MS) return
-        const field = { ...(await readFloatTiff(hit.blob)), run: r }
-        const now = fields.get(key)
-        if (now?.field) return
-        if (now) Object.assign(now, { field, run: r }) // la richiesta è già partita: intanto si vede questa
-        else fields.set(key, { at: 0, promise: Promise.resolve(field), field, run: r })
-        if (run.value === null || run.value < r) run = { at: 0, promise: null, value: r }
-      } catch {
-        // archivio non disponibile: si scarica
-      }
+      for (const b of [box, ...larger]) if (await readSaved(b, endMs)) return
     })
   )
 }
@@ -196,19 +256,34 @@ export const trimSavedHours = () => storeTrim('rain', SAVED_MAX).catch(() => {})
 export function modelHour(box, endMs) {
   const key = keyOf(box, endMs)
   const hit = fields.get(key)
-  if (hit && Date.now() - hit.at < (hit.absent ? RUN_CHECK_MS : hit.field === null ? RETRY_MS : KEEP_MS)) return hit.promise
+  const age = Date.now() - (hit?.at ?? 0)
+  // Uscita una corsa nuova l'ora si richiede; quella di prima intanto si vede
+  const outdated = hit?.absent ? hit.asked < run : hit?.field && hit.field.run < run && age > RUN_AGAIN_MS
+  if (hit && !outdated && age < (hit.absent ? RUN_CHECK_MS : hit.field === null ? RETRY_MS : KEEP_MS)) return hit.promise
+  boxes.set(keyOf(box, ''), box)
   // Vista larga (mezza Europa): un punto su due o su quattro basta
-  const wide = Math.max(box.east - box.west, box.north - box.south)
-  const extra = wide > 20 ? { scaleFactor: wide > 32 ? '0.25' : '0.5' } : {}
+  const scale = scaleOf(box)
+  const extra = scale > 1 ? { scaleFactor: String(1 / scale) } : {}
   // Intanto resta quello che c'era: il campo della corsa prima, o "non arrivata"
   const entry = { at: Date.now(), field: hit?.field, run: hit?.run, absent: false }
   // Il modello arriva a 78 ore dalla sua corsa: le ultime dei tre giorni possono
   // non esserci ancora, e il server risponde con un testo. Riprovare non serve
   const load = async () => {
-    const r = await latestRun(box)
-    if (r === null) throw new Error('nessuna corsa')
+    let r = (entry.asked = currentRun(box))
     if (entry.field && entry.run >= r) return entry.field
-    const buf = await twice(() => request(box, endMs, r, extra))
+    const cover = covering(box, endMs)
+    if (cover && cover.run >= r) return cover
+    const asked = performance.now()
+    const ask = (which) =>
+      twice((timeout) => request(box, endMs, which, extra, timeout)).catch((e) => {
+        serverStats.failed++
+        throw e
+      })
+    let buf = await ask(r)
+    // Entro le 72 ore c'è sempre: se manca, la corsa è in ritardo e vale quella prima
+    if (!isTiff(buf) && !entry.field && endMs - r <= 72 * HOUR) buf = await ask((r -= RUN_EVERY))
+    serverStats.hours++
+    serverStats.ms += performance.now() - asked
     if (!isTiff(buf)) {
       entry.absent = !entry.field
       return entry.field || null
@@ -216,6 +291,7 @@ export function modelHour(box, endMs) {
     const field = { ...(await readFloatTiff(buf)), run: r }
     entry.run = r
     storePut(`rain:${key}`, buf, String(r), 'rain').catch(() => {}) // spazio pieno: resta in memoria
+    if (savedBoxes()[0] === undefined || keyOf(savedBoxes()[0], '') !== keyOf(box, '')) rememberBox(box)
     return field
   }
   entry.promise = load()
@@ -266,8 +342,7 @@ export function prepareMotion(a, b) {
   const entry = { next: b, motion: undefined }
   motions.set(a, entry)
   const grids = [{ t: 0, grid: coarse(a) }, { t: HOUR, grid: coarse(b) }]
-  entry.promise = rainMotion(grids, (a.dy * 111.2 * COARSE) / CELL, undefined, 32)
-    .catch(() => null)
+  entry.promise = rainMotion(grids, (a.dy * 111.2 * COARSE) / CELL, 32)
     .then((m) => {
       entry.motion = m
     })

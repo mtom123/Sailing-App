@@ -6,7 +6,7 @@
 
 // Le date si leggono una volta: a ogni passo del cursore erano migliaia
 const parsed = new WeakMap()
-function timesOf(list) {
+export function timesOf(list) {
   let t = parsed.get(list)
   if (!t) parsed.set(list, (t = list.map((s) => Date.parse(s))))
   return t

@@ -33,6 +33,7 @@ import { BigValue, Position } from '../InstrumentPanel.jsx'
 import { MiniWind } from '../WindPanel.jsx'
 import { tripTitle } from '../../lib/diary.js'
 import { RainLayer } from '../../lib/rainLayer.js'
+import { timesOf } from '../../lib/gribAt.js'
 import MapContextMenu from './MapContextMenu.jsx'
 import DepthHover, { formatDepth } from './DepthHover.jsx'
 import { depthHere } from '../../lib/depthHere.js'
@@ -2638,9 +2639,9 @@ function CurrentCanvas({ map, field }) {
           let speed = null, dir = null
           if (best.times?.length) {
             let bestI = 0, bestDiff = Infinity
-            for (let i = 0; i < best.times.length; i++) {
-              const t = new Date(best.times[i]).getTime()
-              const diff = Math.abs(t - now)
+            const times = timesOf(best.times) // lette una volta, non per ogni freccia
+            for (let i = 0; i < times.length; i++) {
+              const diff = Math.abs(times[i] - now)
               if (diff < bestDiff) { bestDiff = diff; bestI = i }
             }
             speed = best.currSpeed?.[bestI]

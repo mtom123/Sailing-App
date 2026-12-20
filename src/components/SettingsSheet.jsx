@@ -4,6 +4,7 @@ import { useAppFields, useAppStore } from '../store/useAppStore.js'
 import { BOAT_LIBRARY, registerCustomPolar, listAvailablePolars } from '../routing/polarSolver.js'
 import { parsePolarFile, saveCustomPolar, listCustomPolars } from '../lib/polarParser.js'
 import PolarViewer from './PolarViewer.jsx'
+import { clearPlays, readPlays } from '../lib/playLog.js'
 import { clearStalls, readStalls, setStallLogOn, stallLogOn } from '../lib/stallLog.js'
 import { clearStarts, readStarts } from '../lib/startLog.js'
 import { lastBackupAt, makeBackup, markBackupDone, readBackup, restoreBackup } from '../lib/backup.js'
@@ -157,11 +158,12 @@ function StartsSection() {
 
 function StallsSection() {
   const [stalls, setStalls] = useState(readStalls)
+  const [plays, setPlays] = useState(readPlays)
   const [copied, setCopied] = useState(false)
   const [on, setOn] = useState(stallLogOn)
   const btn = 'touch flex-1 rounded-md border border-line bg-surface py-2 text-[calc(10px*var(--fs))] font-semibold tracking-widest text-paper disabled:opacity-40'
   const copy = async () => {
-    await navigator.clipboard.writeText(JSON.stringify(stalls, null, 1))
+    await navigator.clipboard.writeText(JSON.stringify({ pioggia: plays, carta: stalls }, null, 1))
     setCopied(true)
   }
   return (
@@ -183,17 +185,20 @@ function StallsSection() {
         {stalls.length
           ? `${stalls.length} registrati, il più lungo di ${(Math.max(...stalls.map((s) => s.ms)) / 1000).toFixed(1).replace('.', ',')} s. Fino alla chiusura dell'app: ${stalls.filter((s) => s.closed).length}. Ultimo a scala ${stalls[0].scale}.`
           : 'Nessun blocco registrato.'}
+        {plays.length > 0 && ` Pioggia: ${plays.length} PLAY registrati; l'ultimo ha aspettato i dati ${(plays[0].holdMs / 1000).toFixed(1).replace('.', ',')} s e l'iPad ${(plays[0].slowMs / 1000).toFixed(1).replace('.', ',')} s.`}
       </div>
       <div className="flex gap-1.5">
-        <button type="button" disabled={!stalls.length} onClick={copy} className={btn}>
+        <button type="button" disabled={!stalls.length && !plays.length} onClick={copy} className={btn}>
           {copied ? 'COPIATI' : 'COPIA'}
         </button>
         <button
           type="button"
-          disabled={!stalls.length}
+          disabled={!stalls.length && !plays.length}
           onClick={() => {
             clearStalls()
             setStalls([])
+            clearPlays()
+            setPlays([])
             setCopied(false)
           }}
           className={btn}

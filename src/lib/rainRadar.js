@@ -28,33 +28,63 @@ export async function radarFrames() {
   return (d?.radar?.past || []).map((f) => ({ t: f.time * 1000, url: (z, x, y) => `${d.host}${f.path}/${TILE}/${z}/${x}/${y}/2/1_1.png` }))
 }
 
+// Nel worker (rainWorker.js) non c'è la pagina: immagini e fogli sono d'altro tipo
+const IN_PAGE = typeof document !== 'undefined'
 const loadImage = (url) =>
-  new Promise((resolve) => {
-    const img = new Image()
-    img.crossOrigin = 'anonymous' // i pixel si leggono
-    img.onload = () => resolve(img)
-    img.onerror = () => resolve(null)
-    img.src = url
-  })
+  IN_PAGE
+    ? new Promise((resolve) => {
+        const img = new Image()
+        img.crossOrigin = 'anonymous' // i pixel si leggono
+        img.onload = () => resolve(img)
+        img.onerror = () => resolve(null)
+        img.src = url
+      })
+    : fetch(url, { mode: 'cors', credentials: 'omit' })
+        .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(`${r.status}`))))
+        .then((b) => createImageBitmap(b))
+        .catch(() => null)
+function sheet(width, height) {
+  if (!IN_PAGE) return new OffscreenCanvas(width, height)
+  const c = document.createElement('canvas')
+  c.width = width
+  c.height = height
+  return c
+}
 
-/** Un'immagine del radar sulla zona { z, x0, y0, nx, ny } (tasselli): canvas, o null se non arriva */
-export async function radarMosaic(frame, region) {
-  const { z, x0, y0, nx, ny } = region
+/** I tasselli di un'immagine sulla zona { z, x0, y0, nx, ny }: quello che serve a radarImage */
+export function radarJob(frame, { z, x0, y0, nx, ny }) {
   const n = 2 ** z
-  const canvas = document.createElement('canvas')
-  canvas.width = nx * TILE
-  canvas.height = ny * TILE
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })
-  const jobs = []
+  const tiles = []
   for (let i = 0; i < nx; i++) {
     for (let j = 0; j < ny; j++) {
       const y = y0 + j
-      if (y < 0 || y >= n) continue
-      jobs.push(loadImage(frame.url(z, (((x0 + i) % n) + n) % n, y)).then((img) => img && (ctx.drawImage(img, i * TILE, j * TILE), true)))
+      if (y >= 0 && y < n) tiles.push({ url: frame.url(z, (((x0 + i) % n) + n) % n, y), x: i * TILE, y: j * TILE })
     }
   }
-  const ok = (await Promise.all(jobs)).filter(Boolean).length
-  return ok >= jobs.length * 0.75 ? canvas : null
+  return { tiles, width: nx * TILE, height: ny * TILE }
+}
+
+/**
+ * Immagine composta: { img, width, height, grid, rates, wet } o null se non
+ * arriva. I pixel si leggono una volta sola e qui: grid per il movimento, rates
+ * (mm/ora, il massimo ogni RATE_PX pixel) per dire quanto piove in un punto,
+ * wet i riquadri dove c'è qualcosa da disegnare.
+ */
+export async function radarImage({ tiles, width, height }) {
+  const canvas = sheet(width, height)
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  const got = await Promise.all(
+    tiles.map(async (t) => {
+      const img = await loadImage(t.url)
+      if (!img) return 0
+      ctx.drawImage(img, t.x, t.y)
+      img.close?.()
+      return 1
+    })
+  )
+  if (got.reduce((a, b) => a + b, 0) < tiles.length * 0.75) return null
+  const read = readPixels(ctx.getImageData(0, 0, width, height).data, width, height)
+  return { img: IN_PAGE ? canvas : canvas.transferToImageBitmap(), width, height, ...read }
 }
 
 // Colori RainViewer "Universal Blue" → mm/ora circa (dBZ con Marshall-Palmer), neve compresa
@@ -77,27 +107,50 @@ export function rateOf(r, g, b, a) {
   return best
 }
 
-// Mosaico → griglia di celle: quanto piove, in scala che non fa vincere un solo rovescio
-export function rainGrid(canvas) {
-  const w = Math.floor(canvas.width / CELL)
-  const h = Math.floor(canvas.height / CELL)
-  const px = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height).data
+export const RATE_PX = 2
+const BLOCK = 16
+// Pixel → griglia di celle (quanto piove, in scala che non fa vincere un solo
+// rovescio), mm/ora e riquadri bagnati
+function readPixels(px, width, height) {
+  const known = new Map() // colore → mm/ora: i colori sono pochi
+  const rate = (i) => {
+    if (px[i + 3] < 40) return 0
+    const c = (px[i] << 16) | (px[i + 1] << 8) | px[i + 2]
+    let mm = known.get(c)
+    if (mm === undefined) known.set(c, (mm = rateOf(px[i], px[i + 1], px[i + 2], px[i + 3])))
+    return mm
+  }
+  const rw = Math.ceil(width / RATE_PX)
+  const rates = new Float32Array(rw * Math.ceil(height / RATE_PX))
+  const ww = Math.ceil(width / BLOCK)
+  const wet = new Uint8Array(ww * Math.ceil(height / BLOCK))
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4
+      if (px[i + 3] === 0) continue
+      wet[((y / BLOCK) | 0) * ww + ((x / BLOCK) | 0)] = 1
+      const mm = rate(i)
+      const k = ((y / RATE_PX) | 0) * rw + ((x / RATE_PX) | 0)
+      if (mm > rates[k]) rates[k] = mm
+    }
+  }
+  const w = Math.floor(width / CELL)
+  const h = Math.floor(height / CELL)
   const v = new Float32Array(w * h)
-  let wet = 0
+  let cells = 0
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       let s = 0
       // quattro pixel per cella bastano
       for (const [dx, dy] of [[1, 1], [3, 1], [1, 3], [3, 3]]) {
-        const i = ((y * CELL + dy) * canvas.width + x * CELL + dx) * 4
-        const mm = rateOf(px[i], px[i + 1], px[i + 2], px[i + 3])
+        const mm = rate(((y * CELL + dy) * width + x * CELL + dx) * 4)
         if (mm >= 0.3) s += Math.log(1 + mm * 3)
       }
       v[y * w + x] = s / 4
-      if (s > 0) wet++
+      if (s > 0) cells++
     }
   }
-  return { w, h, v, wet }
+  return { grid: { w, h, v, wet: cells }, rates, wet }
 }
 
 // Somiglianza (0–1) tra a spostata di (dx, dy) celle e b, nella finestra
@@ -133,12 +186,12 @@ const starts = (size, win) => {
 }
 
 /**
- * Movimento della pioggia nella zona: { at(x, y) → { vx, vy (pixel del mosaico
- * all'ora, est e sud), quality (0–1) }, quality } o null se non c'è pioggia da
- * seguire. grids: [{ t, grid }] a distanze uguali, dalla più vecchia. Tra una
- * finestra e l'altra respira: sull'iPad la carta non si ferma.
+ * Movimento della pioggia nella zona, da passare a motionOf; null se non c'è
+ * pioggia da seguire. grids: [{ t, grid }] a distanze uguali, dalla più
+ * vecchia. Si chiama dal worker; se tocca alla pagina, tra una finestra e
+ * l'altra respira.
  */
-export async function rainMotion(grids, kmPerPx, alive = () => true, win = WINDOW) {
+export async function motionNodes(grids, kmPerPx, win = WINDOW) {
   const pairs = []
   for (let i = 1; i < grids.length; i++) pairs.push([grids[i - 1].grid, grids[i].grid])
   if (!pairs.length) return null
@@ -164,7 +217,6 @@ export async function rainMotion(grids, kmPerPx, alive = () => true, win = WINDO
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) look(c.dx + dx, c.dy + dy)
       if (performance.now() - breath > 10) {
         await new Promise((r) => setTimeout(r, 0))
-        if (!alive()) return null
         breath = performance.now()
       }
       if (best.s < MIN_MATCH) continue
@@ -173,7 +225,14 @@ export async function rainMotion(grids, kmPerPx, alive = () => true, win = WINDO
     }
   }
   if (!nodes.length) return null
-  const r2 = ((win / 2) * CELL) ** 2
+  const wet = nodes.reduce((sum, n) => sum + n.wet, 0)
+  return { nodes, r2: ((win / 2) * CELL) ** 2, quality: nodes.reduce((sum, n) => sum + n.q * n.wet, 0) / wet }
+}
+
+/** { at(x, y) → { vx, vy (pixel del mosaico all'ora, est e sud), quality (0–1) }, quality } */
+export function motionOf(found) {
+  if (!found) return null
+  const { nodes, r2, quality } = found
   const at = (x, y) => {
     let w = 0
     let vx = 0
@@ -188,11 +247,9 @@ export async function rainMotion(grids, kmPerPx, alive = () => true, win = WINDO
     }
     return w > 1e-9 ? { vx: vx / w, vy: vy / w, quality: q / w } : { vx: 0, vy: 0, quality: 0 }
   }
-  const wet = nodes.reduce((sum, n) => sum + n.wet, 0)
-  return { at, quality: nodes.reduce((sum, n) => sum + n.q * n.wet, 0) / wet }
+  return { at, quality }
 }
 
-const BLOCK = 16
 // Movimento di ogni riquadro, calcolato una volta sola: in PLAY si ridisegna
 // di continuo e il movimento non cambia
 function blocksOf(motion, width, height) {
@@ -209,19 +266,28 @@ function blocksOf(motion, width, height) {
   return list
 }
 
-/** Disegna l'immagine portata avanti di `hours`, ogni riquadro col suo movimento */
-export function drawAhead(ctx, img, motion, hours) {
-  const b = blocksOf(motion, img.width, img.height)
+/** Disegna l'immagine (radarImage) portata avanti di `hours`, ogni riquadro col suo movimento */
+export function drawAhead(ctx, { img, width, height, wet }, motion, hours) {
+  const b = blocksOf(motion, width, height)
+  const ww = Math.ceil(width / BLOCK)
+  const wh = Math.ceil(height / BLOCK)
   for (let i = 0; i < b.length; i += 4) {
     const x = b[i]
     const y = b[i + 1]
     const sx = Math.round(x - b[i + 2] * hours)
     const sy = Math.round(y - b[i + 3] * hours)
+    // Dove non piove niente da copiare: sono quasi tutti
+    const i0 = Math.max(0, Math.floor(sx / BLOCK))
+    const i1 = Math.min(ww - 1, Math.floor((sx + BLOCK - 1) / BLOCK))
+    const j1 = Math.min(wh - 1, Math.floor((sy + BLOCK - 1) / BLOCK))
+    let any = false
+    for (let j = Math.max(0, Math.floor(sy / BLOCK)); j <= j1 && !any; j++) for (let k = i0; k <= i1; k++) if (wet[j * ww + k]) any = true
+    if (!any) continue
     // Solo la parte che sta nell'immagine: Safari non taglia da solo allo stesso modo
     const cx = Math.max(0, -sx)
     const cy = Math.max(0, -sy)
-    const w = Math.min(BLOCK, img.width - sx) - cx
-    const h = Math.min(BLOCK, img.height - sy) - cy
+    const w = Math.min(BLOCK, width - sx) - cx
+    const h = Math.min(BLOCK, height - sy) - cy
     if (w > 0 && h > 0) ctx.drawImage(img, sx + cx, sy + cy, w, h, x + cx, y + cy, w, h)
   }
 }

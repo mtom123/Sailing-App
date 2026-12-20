@@ -1,7 +1,8 @@
 import L from 'leaflet'
 import { cardinal } from './geo.js'
-import { MODEL_WET_MM, drawModel, fieldAt, hoursAt, modelBox, modelHour, modelHourAbsent, modelHourReady, morph, prepareMotion, savedHours, trimSavedHours } from './rainModel.js'
-import { drawAhead, radarFrames, radarMosaic, rainGrid, rainMotion, rateOf } from './rainRadar.js'
+import { MODEL_WET_MM, drawModel, fieldAt, hoursAt, modelBox, modelHour, modelHourAbsent, modelHourReady, morph, prepareMotion, sameGrid, savedHours, trimSavedHours } from './rainModel.js'
+import { radarMosaic, rainMotion } from './rainJobs.js'
+import { RATE_PX, drawAhead, radarFrames } from './rainRadar.js'
 
 /*
  * La pioggia sulla carta all'ora del cursore del tempo:
@@ -17,7 +18,8 @@ import { drawAhead, radarFrames, radarMosaic, rainGrid, rainMotion, rateOf } fro
  * chiede e ridisegna quando arriva. (Prima ogni passo del cursore annullava il
  * disegno precedente: a 12 ore al secondo non ne finiva uno.) Le ore si
  * scaricano in anticipo; dove una manca vale intanto la più vicina entro due
- * ore, e se non c'è nemmeno quella il PLAY aspetta (`waiting`).
+ * ore, e se non c'è nemmeno quella il PLAY aspetta (`waiting`). Lo
+ * scaricamento insegue il cursore: prima una ora ogni tre da lì in avanti.
  */
 
 const TILE = 256
@@ -34,7 +36,6 @@ const HOUR = 3600000
 const fadeFor = (q) => (q >= 0.6 ? { full: 75, gone: 90 } : q >= 0.35 ? { full: 45, gone: 60 } : { full: 20, gone: 35 })
 const WET_MM = 0.3
 const AHEAD_H = 12 // quanto avanti si cerca la pioggia sul punto
-const PRELOAD_H = 6
 const LONG_H = 73 // scala a tre giorni
 const PARALLEL = 6 // il massimo che il browser apre verso lo stesso server
 
@@ -91,7 +92,7 @@ export class RainLayer {
     this.long = false
     this.point = null
     this.frames = []
-    this.mosaics = new Map() // istante → canvas | promessa
+    this.mosaics = new Map() // istante → immagine (radarImage) | promessa
     this.region = null
     this.motion = null
     this.asked = new Set()
@@ -113,6 +114,13 @@ export class RainLayer {
     document.removeEventListener('visibilitychange', this._visible)
     this.map.off('moveend', this._move)
     this.overlay?.remove()
+    for (const t of [...this.mosaics.keys()]) this.drop(t)
+  }
+
+  // Le immagini tengono memoria grafica: si liberano subito
+  drop(t) {
+    this.mosaics.get(t)?.img?.close?.()
+    this.mosaics.delete(t)
   }
 
   setTime(offsetH) {
@@ -121,14 +129,11 @@ export class RainLayer {
     this.draw()
   }
 
-  /** Scala a tre giorni (si scaricano tutte le ore) e velocità del PLAY */
+  /** Scala a tre giorni o di sei ore, e velocità del PLAY */
   setMode({ long, playing }) {
     const stopped = this.playing && !playing
     this.playing = playing
-    if (long !== this.long) {
-      this.long = long
-      if (long) this.preload()
-    }
+    this.long = long
     if (stopped) this.draw() // da fermo il passo torna fine
   }
 
@@ -145,7 +150,7 @@ export class RainLayer {
       const frames = await radarFrames()
       if (this.dead || !frames.length) return
       this.frames = frames
-      for (const t of this.mosaics.keys()) if (t < frames[0].t) this.mosaics.delete(t)
+      for (const t of [...this.mosaics.keys()]) if (t < frames[0].t) this.drop(t)
       this.radarFailed = false
     } catch {
       this.radarFailed = true // senza rete resta quello che c'è
@@ -161,7 +166,7 @@ export class RainLayer {
     if (r && Math.abs(r.z - next.z) <= 1 && inside(next.need, r) && (r.z >= next.z || r.z === 7)) return this.describe()
     this.region = next
     this.box = modelBox(next)
-    this.mosaics = new Map()
+    for (const t of [...this.mosaics.keys()]) this.drop(t)
     this.motion = null
     this.painted = null
     this.asked = new Set()
@@ -177,18 +182,21 @@ export class RainLayer {
     const hit = this.mosaics.get(frame.t)
     if (hit) return hit
     const region = this.region
-    const job = radarMosaic(frame, region).then((canvas) => {
-      if (region !== this.region) return null
-      if (canvas) this.mosaics.set(frame.t, canvas)
+    const job = radarMosaic(frame, region).then((image) => {
+      if (region !== this.region || this.dead) {
+        image?.img.close?.()
+        return null
+      }
+      if (image) this.mosaics.set(frame.t, image)
       else this.mosaics.delete(frame.t)
-      return canvas
+      return image
     })
     this.mosaics.set(frame.t, job)
     return job
   }
   ready(t) {
-    const c = this.mosaics.get(t)
-    return c instanceof HTMLCanvasElement ? c : null
+    const m = this.mosaics.get(t)
+    return m?.img ? m : null
   }
 
   // Ultima immagine subito, poi quelle per il movimento e le prossime ore del modello
@@ -203,10 +211,10 @@ export class RainLayer {
       this.draw()
       const ago = (m) => frames.reduce((a, b) => (Math.abs(b.t - (last.t - m * MIN)) < Math.abs(a.t - (last.t - m * MIN)) ? b : a))
       const three = [...new Set([ago(60), ago(30), last])]
-      const canvases = await Promise.all(three.map((f) => this.mosaic(f)))
+      const images = await Promise.all(three.map((f) => this.mosaic(f)))
       if (stale()) return
-      const grids = three.flatMap((f, i) => (canvases[i] ? [{ t: f.t, grid: rainGrid(canvases[i]) }] : []))
-      const motion = grids.length > 1 ? await rainMotion(grids, region.kmPerPx, () => !stale()) : null
+      const grids = three.flatMap((f, i) => (images[i] ? [{ t: f.t, grid: images[i].grid }] : []))
+      const motion = grids.length > 1 ? await rainMotion(grids, region.kmPerPx) : null
       if (stale()) return
       this.motion = motion
       this.describe()
@@ -222,40 +230,60 @@ export class RainLayer {
     const token = (this.preloading = {})
     const stale = () => this.dead || region !== this.region || token !== this.preloading
     const h0 = Math.floor(Date.now() / HOUR)
-    const n = (this.long ? LONG_H : AHEAD_H) + 2
+    const n = LONG_H + 2
     const all = Array.from({ length: n }, (_, k) => k)
     // Prima quelle già sul dispositivo
     await savedHours(box, all.map((k) => (h0 + k) * HOUR))
     if (stale()) return
     this.describe()
     this.draw()
-    // Poi la rete: le prossime ore, una ogni tre fino in fondo, infine le altre.
-    // Col server lento la scala lunga si può già scorrere dopo un terzo
-    const rank = (k) => (k <= PRELOAD_H ? 0 : k % 3 === 0 ? 1 : 2)
-    const order = [...all].sort((a, b) => rank(a) - rank(b) || a - b)
+    // Poi la rete, scegliendo ogni volta l'ora che serve di più a chi guarda
+    const left = new Set(all)
     const got = []
-    let next = 0
+    const jobs = []
     let done = 0
     this.progress = { done, total: n }
     const worker = async () => {
-      while (next < n && !stale()) {
-        const i = next++
-        const k = order[i]
+      while (left.size && !stale()) {
+        const k = this.nextHour(left)
+        left.delete(k)
         got[k] = await modelHour(box, (h0 + k) * HOUR)
         if (stale()) return
+        // Il movimento si prepara appena ci sono due ore vicine
+        for (const i of [k, k + 1]) if (got[i - 1] && got[i] && sameGrid(got[i - 1], got[i])) jobs.push(prepareMotion(got[i - 1], got[i]))
         this.progress = { done: ++done, total: n }
-        if (done === PRELOAD_H + 1 || done === n) this.describe()
+        if (done % 12 === 0) this.describe()
         this.arrived()
       }
     }
     await Promise.all(Array.from({ length: PARALLEL }, worker))
     if (stale()) return
+    // Le ultime ore, se intanto è uscita una previsione che ci arriva
+    for (const k of all) if (modelHourAbsent(box, (h0 + k) * HOUR)) left.add(k)
+    done -= left.size
+    await Promise.all(Array.from({ length: PARALLEL }, worker))
+    if (stale()) return
     this.progress = null
     trimSavedHours()
-    for (let k = 1; k < n && !stale(); k++) if (got[k - 1] && got[k]) await prepareMotion(got[k - 1], got[k])
-    if (stale()) return
     this.describe()
     this.draw()
+    await Promise.all(jobs)
+    if (!stale() && !this.playing) this.draw()
+  }
+
+  // Ore da adesso, la più utile prima. In PLAY una ogni tre davanti al cursore:
+  // l'ora più vicina basta e il cursore non le raggiunge. Da fermi prima quelle
+  // attorno al cursore. Sulla scala di sei ore il resto viene in coda
+  nextHour(left) {
+    const c = Math.max(0, Math.floor(this.offsetH))
+    const rank = (k) => {
+      if (!this.long) return k <= AHEAD_H + 1 ? 0 : k % 3 === 0 ? 1 : 2
+      if (!this.playing && Math.abs(k - c - 0.5) < 2) return 0
+      return k < c ? 3 : k % 3 === 0 ? 1 : 2
+    }
+    let best = null
+    for (const k of left) if (best === null || rank(k) < rank(best) || (rank(k) === rank(best) && k < best)) best = k
+    return best
   }
 
   // È arrivato qualcosa che il disegno aspettava
@@ -288,7 +316,7 @@ export class RainLayer {
       if (!this.ready(want.t)) this.mosaic(want).then((c) => c && region === this.region && this.draw())
       if (!have.length) return
       const f = near(have)
-      return this.paint(`radar ${f.t}`, [{ img: this.ready(f.t), alpha: 1 }], 'radar', f.t)
+      return this.paint(`radar ${f.t}`, [{ radar: this.ready(f.t), alpha: 1 }], 'radar', f.t)
     }
 
     const wr = this.radarWeight(t)
@@ -296,7 +324,7 @@ export class RainLayer {
     let key = ''
     if (wr > 0) {
       const h = (Math.round((t - last.t) / MIN / 5) * 5) / 60 // a passi di 5 minuti: in PLAY non si ridisegna a ogni fotogramma
-      layers.push({ img: this.ready(last.t), alpha: wr, hours: h })
+      layers.push({ radar: this.ready(last.t), alpha: wr, hours: h })
       key = `${last.t}+${h} ${wr.toFixed(2)} ${this.motion ? 1 : 0} `
     }
     if (wr >= 1) return this.paint(key, layers, 'nowcast', t)
@@ -315,7 +343,7 @@ export class RainLayer {
       const over = this.box && hoursAt(Math.round(t / step) * step).some((h) => modelHourAbsent(this.box, h.end))
       return this.paint(`${key}niente`, layers, wr >= 0.5 ? 'nowcast' : over ? 'beyond' : 'none', t)
     }
-    layers.push({ img: m.canvas, alpha: 1 - wr, fit: true })
+    layers.push({ img: m.canvas, alpha: 1 - wr })
     return this.paint(key + m.key, layers, wr >= 0.5 ? 'nowcast' : 'model', t, m.approx && !this.playing)
   }
 
@@ -326,11 +354,11 @@ export class RainLayer {
       const canvas = this.overlay.getElement()
       const ctx = canvas.getContext('2d')
       ctx.clearRect(0, 0, canvas.width, canvas.height)
-      for (const { img, alpha, hours = 0, fit } of layers) {
+      for (const { img, radar, alpha, hours = 0 } of layers) {
         ctx.globalAlpha = alpha
-        if (fit) ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
-        else if (this.motion && hours > 0) drawAhead(ctx, img, this.motion, hours)
-        else ctx.drawImage(img, 0, 0)
+        if (!radar) ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+        else if (this.motion && hours > 0) drawAhead(ctx, radar, this.motion, hours)
+        else ctx.drawImage(radar.img, 0, 0)
       }
       ctx.globalAlpha = 1
     }
@@ -349,10 +377,11 @@ export class RainLayer {
     })
   }
 
-  // L'ora arrivata più vicina a `t`, entro due ore
+  // L'ora arrivata più vicina a `t`, entro due ore; in PLAY tre, così se una di
+  // quelle scaricate per prime tarda vale la seguente
   nearHour(t) {
     const end = Math.ceil(t / HOUR) * HOUR
-    for (const d of [0, -1, 1, -2, 2]) {
+    for (const d of this.playing ? [0, -1, 1, -2, 2, -3, 3] : [0, -1, 1, -2, 2]) {
       const field = modelHourReady(this.box, end + d * HOUR)
       if (field) return { end: end + d * HOUR, field, w: 1 }
     }
@@ -367,7 +396,8 @@ export class RainLayer {
     let approx = false // al suo posto l'ora più vicina
     if (hours.some((h) => !h.field)) {
       const coming = hours.filter((h) => h.field === undefined)
-      for (const h of coming) this.once(h, () => modelHour(box, h.end), () => this.arrived())
+      // Durante lo scaricamento arrivano da sole: chiederle qui passava davanti alle altre
+      if (!this.progress) for (const h of coming) this.once(h, () => modelHour(box, h.end), () => this.arrived())
       for (const h of hours) if (h.field === null) modelHour(box, h.end) // scaduto il tempo, riprova
       if (hours.some((h) => modelHourAbsent(box, h.end))) return null
       const near = this.nearHour(t)
@@ -380,6 +410,7 @@ export class RainLayer {
     const px = this.playing ? PLAY_PX : MODEL_PX
     const done = this.modelCanvas?.region === region && this.modelCanvas.px === px ? this.modelCanvas : null
     if (done && done.key === `m${t} ${runs} ${px}`) return { ...done, approx }
+    if (hours.length > 1 && !sameGrid(hours[0].field, hours[1].field)) hours = [hours[0].w >= hours[1].w ? hours[0] : hours[1]]
     let parts = morph(hours.map((h) => ({ field: h.field, w: h.w })))
     if (!parts) {
       // Movimento non ancora calcolato: l'ora più vicina, netta, e si rifà quando c'è
@@ -422,20 +453,21 @@ export class RainLayer {
   // mm/ora sul punto col radar portato avanti: il massimo entro ~2 km
   radarAt(p, t) {
     const last = this.frames[this.frames.length - 1]
-    const canvas = last && this.ready(last.t)
-    if (!canvas) return null
+    const image = last && this.ready(last.t)
+    if (!image) return null
     const h = Math.max(0, (t - last.t) / HOUR)
     const r = this.region
     const px = (xOf(p.lon, r.n) - r.x0) * TILE
     const py = (yOf(p.lat, r.n) - r.y0) * TILE
     const v = this.motion?.at(px, py) || { vx: 0, vy: 0 }
-    const x = px - v.vx * h
-    const y = py - v.vy * h
+    const x = Math.round(px - v.vx * h)
+    const y = Math.round(py - v.vy * h)
     const k = Math.max(1, Math.round(2 / r.kmPerPx))
-    if (x < k || y < k || x >= canvas.width - k || y >= canvas.height - k) return null
-    const d = canvas.getContext('2d', { willReadFrequently: true }).getImageData(Math.round(x) - k, Math.round(y) - k, 2 * k + 1, 2 * k + 1).data
+    if (x < k || y < k || x >= image.width - k || y >= image.height - k) return null
+    const w = Math.ceil(image.width / RATE_PX)
+    const cell = (a) => Math.floor(a / RATE_PX)
     let mm = 0
-    for (let i = 0; i < d.length; i += 4) mm = Math.max(mm, rateOf(d[i], d[i + 1], d[i + 2], d[i + 3]))
+    for (let j = cell(y - k); j <= cell(y + k); j++) for (let i = cell(x - k); i <= cell(x + k); i++) mm = Math.max(mm, image.rates[j * w + i])
     return mm
   }
 
