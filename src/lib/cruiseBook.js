@@ -452,7 +452,9 @@ function packPhotos(photos, first, hero) {
     const fresh = !page.length
     const maxH = Math.max(0, room - 45)
     const r = room > 0 ? nextRow(hero && fresh && pages.length > 1, fresh ? maxH : 1e9) : null
-    if (r && r.row.full <= room && r.row.h >= 100) {
+    // Su una pagina nuova la riga entra sempre: una panoramica molto larga
+    // resta bassa, ma senza questo si aprirebbero pagine all'infinito.
+    if (r && ((r.row.full <= room && r.row.h >= 100) || (fresh && pages.length > 1))) {
       page.push(r.row)
       left.splice(0, r.take.length)
       room -= r.row.full + 14
@@ -487,7 +489,8 @@ function tripPages(t, dayNumber, marks) {
   const cells = [
     ['Partenza', hhmm(t.start)],
     ['Arrivo', hhmm(t.end ?? t.start)],
-    ...(t.stats
+    // Una traccia senza miglia (registro importato senza punti) non mostra gli zeri
+    ...(t.stats?.distanceNm >= 0.05
       ? [
           ['Miglia', comma(t.stats.distanceNm)],
           ['Media', comma(t.stats.avgKn), 'kn'],
