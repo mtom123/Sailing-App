@@ -8,6 +8,7 @@
  */
 import { markType } from './marks.js'
 import { isSighting } from './sightings.js'
+import { engineFromModes } from './sailMode.js'
 
 const DAY = 86400000
 const MAX_GAP_DAYS = 5 // oltre, due navigazioni sono di crociere diverse
@@ -79,10 +80,15 @@ const hours = (v) => {
 }
 export const engineReading = hours
 /** Ore motore di una navigazione, o null */
+/**
+ * Ore motore della navigazione: dal contaore (partenza e arrivo scritti nel
+ * diario) se c'è, se no dall'andatura registrata (motore e vela + motore).
+ */
 export function engineHours(d) {
   const a = hours(d?.oreInizio)
   const b = hours(d?.oreFine)
-  return a != null && b != null && b >= a ? b - a : null
+  if (a != null && b != null && b >= a) return b - a
+  return engineFromModes(d?.modeMs)
 }
 
 /** Totali: { nm, movingMs, engine, days, maxWind, ports } */

@@ -4,6 +4,7 @@ import { CURRENT, deleteTrack, getTrack, listTracks, putTrack, updateTrack } fro
 import { trackStats } from '../lib/trackStats.js'
 import { MAX_ACCURACY_M, cleanSegments, screenFix } from '../lib/trackFilter.js'
 import { LOG_EVERY_MS } from '../lib/diary.js'
+import { addMode, modeTimes } from '../lib/sailMode.js'
 import { deletePhotos } from '../lib/markStore.js'
 import { STOP_AFTER_MS, lastMoving, onWater, watchDeparture } from '../lib/autoTrack.js'
 
@@ -21,7 +22,9 @@ import { STOP_AFTER_MS, lastMoving, onWater, watchDeparture } from '../lib/autoT
  *
  * Ogni mezz'ora segna anche vento, onda e corrente del punto (sampleWx, per il
  * diario). Con `auto` parte da sola quando la barca si muove e si chiude dopo
- * mezz'ora ferma (lib/autoTrack.js).
+ * mezz'ora ferma (lib/autoTrack.js). `modes`: l'andatura scelta, vela o
+ * motore, con l'ora di ogni cambio (lib/sailMode.js); salvando diventa il
+ * tempo per andatura del diario, e da lì le ore motore.
  */
 
 const MIN_STEP_M = 10
@@ -51,7 +54,7 @@ export default function useTrack(geo, { auto = false, sampleWx } = {}) {
     getTrack(CURRENT)
       .then((t) => {
         if (!t) return
-        setCurrent({ id: CURRENT, name: t.name, start: t.start, segments: t.segments, wxLog: t.wxLog || [], auto: !!t.auto })
+        setCurrent({ id: CURRENT, name: t.name, start: t.start, segments: t.segments, wxLog: t.wxLog || [], modes: t.modes || [], auto: !!t.auto })
         setStatus(t.status === 'recording' ? 'recording' : 'paused')
       })
       .catch(() => {})
@@ -168,7 +171,7 @@ export default function useTrack(geo, { auto = false, sampleWx } = {}) {
   const begin = (points = [], byItself = false) => {
     const now = points[0]?.ts ?? Date.now()
     const segment = points.map((p) => [Math.round(p.lat * 1e6) / 1e6, Math.round(p.lon * 1e6) / 1e6, p.ts, p.sog != null ? Math.round(p.sog * 10) / 10 : null, p.acc != null ? Math.round(p.acc) : null])
-    const track = { id: CURRENT, name: defaultName(now), start: now, segments: [segment], wxLog: [], auto: byItself }
+    const track = { id: CURRENT, name: defaultName(now), start: now, segments: [segment], wxLog: [], modes: [], auto: byItself }
     filter.current = {}
     departure.current = { buffer: [], armed: false }
     currentRef.current = track
@@ -181,6 +184,18 @@ export default function useTrack(geo, { auto = false, sampleWx } = {}) {
   const pause = () => {
     setStatus('paused')
     persist(currentRef.current, 'paused')
+  }
+
+  // Andatura: vela, vela + motore, motore; si può cambiare quando serve
+  const setMode = (m) => {
+    const track = currentRef.current
+    if (!track) return
+    const modes = addMode(track.modes, m)
+    if (modes === track.modes) return
+    const next = { ...track, modes }
+    currentRef.current = next
+    setCurrent(next)
+    persist(next, status === 'idle' ? 'paused' : status)
   }
 
   // Ripresa: nuovo tratto, la linea non unisce i punti prima e dopo la pausa
@@ -202,7 +217,10 @@ export default function useTrack(geo, { auto = false, sampleWx } = {}) {
     const end = Number.isFinite(endMs) ? endMs : Date.now()
     const segments = track.segments.map((s) => s.filter((p) => p[2] <= end)).filter((s) => s.length)
     if (segments.flat().length >= 2) {
-      const done = { id: `t${track.start}`, name: track.name, start: track.start, end, segments, wxLog: (track.wxLog || []).filter((w) => w.t <= end), stats: trackStats(cleanSegments(segments), track.start, end), diary: {} }
+      // La prima scelta vale sempre, anche se fatta durante la sosta finale
+      const modes = (track.modes || []).filter((x, i) => i === 0 || x.t <= end)
+      const diary = modes.length ? { modes, modeMs: modeTimes(modes, segments, end) } : {}
+      const done = { id: `t${track.start}`, name: track.name, start: track.start, end, segments, wxLog: (track.wxLog || []).filter((w) => w.t <= end), stats: trackStats(cleanSegments(segments), track.start, end), diary }
       await putTrack(done)
         .then(() => setLastSavedId(done.id))
         .catch(() => {})
@@ -276,6 +294,7 @@ export default function useTrack(geo, { auto = false, sampleWx } = {}) {
     start,
     pause,
     resume,
+    setMode,
     stopAndSave,
     discard,
     remove,

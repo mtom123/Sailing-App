@@ -59,6 +59,7 @@ import useMarks from './hooks/useMarks.js'
 import { saveAnchorMark } from './lib/anchorMark.js'
 import { useRaceSignals } from './hooks/useRaceTimer.js'
 import { ampRuleFor, zoneLetter, zoneSummary } from './lib/ampRules.js'
+import { currentMode } from './lib/sailMode.js'
 
 // Adaptive hooks: gli hook leggono dallo store
 function useRouteAdapter(geo) {
@@ -728,7 +729,7 @@ export default function App() {
             parks={parks}
             trackSegments={track.current?.segments || []}
             windHud={windHudOn && !windOpen ? windShown : undefined}
-            trackRec={track.current && track.stats ? { paused: track.status !== 'recording', distanceNm: track.stats.distanceNm } : null}
+            trackRec={track.current && track.stats ? { paused: track.status !== 'recording', distanceNm: track.stats.distanceNm, mode: currentMode(track.current.modes), onMode: track.setMode } : null}
             onTrackStart={gpsOk && track.status === 'idle' ? track.start : null}
             // Solo se arriva davvero qualcosa dalla rete: ricontrollare i
             // tasselli già salvati non è uno scaricamento

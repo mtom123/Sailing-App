@@ -53,6 +53,7 @@ import { setOfflineLayers, holdDownloads } from '../../lib/offlinePack.js'
 import { startStallLog } from '../../lib/stallLog.js'
 import { SEA_LAYERS, FRONTS_LEGEND, makeFrontsLayer, makeSeaLayer, seaLayerInfo, seaRangeText } from '../../lib/seaLayers.js'
 import { OfflineZonesLayer } from '../../lib/offlineZonesLayer.js'
+import SailModeButtons from '../SailModeButtons.jsx'
 import {
   Anchor,
   Crosshair,
@@ -300,7 +301,7 @@ export default function MapView({
   route,
   parks,
   trackSegments = [],
-  trackRec = null, // { paused, distanceNm } mentre si registra
+  trackRec = null, // { paused, distanceNm, mode, onMode } mentre si registra
   onTrackStart = null, // fa partire la traccia (null: senza GPS o già partita)
   windHud, // vento in piccolo sotto SOG e COG (undefined: non si mostra)
   offlineDl = null, // % della carta offline in scaricamento
@@ -1943,6 +1944,19 @@ export default function MapView({
             {trackRec.paused ? 'PAUSA' : 'REC'} {trackRec.distanceNm.toFixed(1)} nm
           </button>
         )}
+        {/* L'andatura, per le ore motore: grande appena parte la traccia, poi
+            una fila piccola sempre a portata, per cambiarla senza aprire il diario */}
+        {trackRec?.onMode &&
+          (trackRec.mode ? (
+            <div className="glass mt-1.5 w-[300px] max-w-[80vw] p-1">
+              <SailModeButtons mode={trackRec.mode} onMode={trackRec.onMode} compact />
+            </div>
+          ) : (
+            <div className="glass mt-1.5 w-[300px] max-w-[80vw] p-2">
+              <div className="pb-1.5 text-[calc(11px*var(--fs))] font-bold tracking-widest text-paper">COME NAVIGHI?</div>
+              <SailModeButtons mode={null} onMode={trackRec.onMode} big />
+            </div>
+          ))}
         {timerShown(raceCourse) && (
           <button
             type="button"

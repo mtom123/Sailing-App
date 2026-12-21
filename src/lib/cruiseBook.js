@@ -538,6 +538,8 @@ function tripPages(t, dayNumber, marks) {
           ['Massima', comma(t.stats.maxKn), 'kn'],
         ]
       : []),
+    // Con l'andatura registrata: anche le ore a vela
+    ...(d.modeMs?.vela >= 360000 ? [['Vela', comma(d.modeMs.vela / 3600000), 'ore']] : []),
     ...(eng ? [['Motore', comma(eng), 'ore']] : []),
   ]
   const facts = [['Equipaggio', d.crew], ['Incontri', sightingsText(t, marks)], ['Meteo', log.length < 3 ? weatherText(log) : ''], ['Cielo', airText(log)]].filter(([, v]) => v)

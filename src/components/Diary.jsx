@@ -6,6 +6,7 @@ import { downloadFile, trackToGPX } from '../lib/route.js'
 import { getTrack } from '../lib/trackStore.js'
 import { fmtDuration } from '../lib/trackStats.js'
 import { cruiseDates, cruiseName, cruiseTrips, engineHours, engineReading, suggestCruise } from '../lib/cruise.js'
+import { engineFromModes, modeLabel } from '../lib/sailMode.js'
 import DiaryPhotos from './DiaryPhotos.jsx'
 import { importLogbook } from '../lib/logbookImport.js'
 import { useAppStore } from '../store/useAppStore.js'
@@ -187,6 +188,10 @@ function Trip({ t, track, filling, onBack, onMap, back }) {
   // Ore motore alla partenza: quelle dell'arrivo della navigazione prima
   const before = track.saved.find((x) => x.start < t.start && engineReading(x.diary?.oreFine) != null)
   const eh = engineHours(d)
+  // Dall'andatura: il contaore all'arrivo, se si sa quello della partenza
+  const run = engineFromModes(d.modeMs)
+  const startReading = engineReading(d.oreInizio) ?? engineReading(before?.diary?.oreFine)
+  const endGuess = run != null && startReading != null ? comma(startReading + run) : ''
   const gpx = async () => {
     const full = await track.getFull(t.id)
     if (full) downloadFile(fileName(tripTitle(full)), trackToGPX(full.segments, tripTitle(full)))
@@ -213,6 +218,20 @@ function Trip({ t, track, filling, onBack, onMap, back }) {
         <Stat label="Media" value={t.stats ? comma(t.stats.avgKn) : '--'} unit="kn" />
         <Stat label="Max" value={t.stats ? comma(t.stats.maxKn) : '--'} unit="kn" />
       </div>
+      {d.modeMs && (
+        <div className="border border-line bg-panel px-2 py-1.5 text-[calc(10.5px*var(--fs))] leading-relaxed text-paper">
+          <div className="label">Andatura</div>
+          <div className="tabular-nums">
+            Vela {fmtDuration(d.modeMs.vela)} · Vela + motore {fmtDuration(d.modeMs.mix)} · Motore {fmtDuration(d.modeMs.motore)}
+            {run != null && <b> · ore motore {comma(run)}</b>}
+          </div>
+          {d.modes?.length > 1 && (
+            <div className="text-[calc(9.5px*var(--fs))] tabular-nums text-fog">
+              {d.modes.map((x, i) => `${hhmm(i === 0 ? t.start : x.t)} ${modeLabel(x.m).toLowerCase()}`).join(' → ')}
+            </div>
+          )}
+        </div>
+      )}
       <div>
         <div className="label pb-1">Meteo lungo la rotta</div>
         {d.log?.length ? (
@@ -242,7 +261,7 @@ function Trip({ t, track, filling, onBack, onMap, back }) {
         <Field key={`${t.id}f`} label="Da" value={d.from} onSave={save('from')} placeholder={filling === t.id ? 'Cerco…' : ''} />
         <Field key={`${t.id}t`} label="A" value={d.to} onSave={save('to')} placeholder={filling === t.id ? 'Cerco…' : ''} />
         <Field key={`${t.id}a`} label="Motore h, partenza" value={d.oreInizio} onSave={save('oreInizio')} inputMode="decimal" placeholder={before ? `${before.diary.oreFine}` : ''} />
-        <Field key={`${t.id}b`} label={`Motore h, arrivo${eh != null ? ` (${comma(eh)})` : ''}`} value={d.oreFine} onSave={save('oreFine')} inputMode="decimal" />
+        <Field key={`${t.id}b`} label={`Motore h, arrivo${eh != null ? ` (${comma(eh)})` : ''}`} value={d.oreFine} onSave={save('oreFine')} inputMode="decimal" placeholder={endGuess} />
       </div>
       <Field key={`${t.id}c`} label="Equipaggio" value={d.crew} onSave={save('crew')} />
       <Field key={`${t.id}n`} label="Note" value={d.notes} onSave={save('notes')} multiline placeholder="Vele, ancoraggi, imprevisti, incontri…" />
