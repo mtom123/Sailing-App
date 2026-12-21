@@ -239,6 +239,26 @@ function strip(ctx, cells, y) {
   })
 }
 
+// I numeri della giornata in una griglia stretta, accanto alla carta
+function grid(ctx, cells, x0, y0, w, perRow) {
+  cells.forEach(([label, value, unit], i) => {
+    const x = x0 + (i % perRow) * w
+    const y = y0 + Math.floor(i / perRow) * 36
+    ctx.fillStyle = SOFT
+    ctx.font = `500 6.8px ${SANS}`
+    tracked(ctx, upper(label), x, y, 0.7)
+    ctx.fillStyle = INK
+    ctx.font = `18px ${SERIF}`
+    ctx.fillText(value, x, y + 19)
+    if (unit) {
+      const at = x + ctx.measureText(value).width + 3
+      ctx.font = `8.5px ${SANS}`
+      ctx.fillStyle = SOFT
+      ctx.fillText(unit, at, y + 19)
+    }
+  })
+}
+
 const ROW = 19
 function routePages(trips) {
   const tot = cruiseTotals(trips)
@@ -403,70 +423,91 @@ function plainStory(t) {
 
 const GAP = 9
 /**
- * Foto in righe larghe quanto la pagina: la prima di una pagina, se è
- * orizzontale, da sola e grande, poi due o tre per riga. Ritorna le pagine:
- * [[{ h, photos: [{ p, x, w, text }] }]]. first: spazio già libero nella
- * pagina della navigazione. Se senza la foto grande si risparmia una pagina
- * (di solito con una foto sola), si fa senza.
+ * Foto in righe larghe quanto la pagina, scelte perché restino grandi: due
+ * orizzontali o due verticali per riga, una sola se c'è posto, tre solo se
+ * conviene davvero. Si prova ogni modo di andare a capo e di cambiare pagina
+ * e si tiene quello che costa meno: righe basse e pagine mezze vuote pesano.
+ * Ritorna le pagine: [[{ h, cells: [{ p, x, w, text }], full }]]; la prima è
+ * la pagina della navigazione (first: spazio libero lì, anche zero).
  */
-function layoutPhotos(photos, first) {
-  const big = packPhotos(photos, first, true)
-  const small = packPhotos(photos, first, false)
-  return small.length < big.length ? small : big
+const ROW_MAX = 430 // una verticale da sola non diventa un manifesto
+const ROW_MIN = 150
+const ROW_GOOD = 300
+const ROW_SHRUNK = 170 // più bassa di così va alla pagina dopo
+const PAGE_COST = 260
+
+function makeRow(list, cap = ROW_MAX) {
+  const ar = (p) => (p.w && p.h ? p.w / p.h : 1.5)
+  const h = Math.min(cap, ROW_MAX, (IN - GAP * (list.length - 1)) / list.reduce((a, q) => a + ar(q), 0))
+  const widths = list.map((p) => ar(p) * h)
+  const total = widths.reduce((a, b) => a + b, 0) + GAP * (list.length - 1)
+  let x = M + (IN - total) / 2
+  const cells = list.map((p, i) => {
+    const cell = { p, x, w: widths[i], text: p.caption ? wrap(p.caption, CAPTION.font, widths[i]).slice(0, CAPTION.max) : [] }
+    x += widths[i] + GAP
+    return cell
+  })
+  const captions = Math.max(0, ...cells.map((c) => c.text.length))
+  return { h, cells, full: h + (captions ? 6 + captions * CAPTION.line : 0) }
 }
 
-function packPhotos(photos, first, hero) {
-  const ar = (p) => (p.w && p.h ? p.w / p.h : 1.5)
-  const left = [...photos]
-  const pages = []
-  const makeRow = (list, h) => {
-    const widths = list.map((p) => ar(p) * h)
-    const total = widths.reduce((a, b) => a + b, 0) + GAP * (list.length - 1)
-    let x = M + (IN - total) / 2
-    const cells = list.map((p, i) => {
-      const cell = { p, x, w: widths[i], text: p.caption ? wrap(p.caption, CAPTION.font, widths[i]).slice(0, CAPTION.max) : [] }
-      x += widths[i] + GAP
-      return cell
-    })
-    const captions = Math.max(0, ...cells.map((c) => c.text.length))
-    return { h, cells, full: h + (captions ? 6 + captions * CAPTION.line : 0) }
-  }
-  const nextRow = (alone, room) => {
-    const take = []
-    for (;;) {
-      const p = left[take.length]
-      if (!p) break
-      take.push(p)
-      const h = (IN - GAP * (take.length - 1)) / take.reduce((a, q) => a + ar(q), 0)
-      if (h <= (alone && ar(take[0]) >= 1.2 ? 400 : 235)) return { take, row: makeRow(take, Math.min(h, room)) }
-    }
-    if (!take.length) return null
-    const h = (IN - GAP * (take.length - 1)) / take.reduce((a, q) => a + ar(q), 0)
-    return { take, row: makeRow(take, Math.min(h, take.length === 1 ? 480 : 300, room)) }
-  }
-  let room = first
-  let page = []
-  pages.push(page) // la pagina della navigazione, anche vuota
-  if (room < 150) room = 0
-  while (left.length) {
-    const fresh = !page.length
-    const maxH = Math.max(0, room - 45)
-    const r = room > 0 ? nextRow(hero && fresh && pages.length > 1, fresh ? maxH : 1e9) : null
-    // Su una pagina nuova la riga entra sempre: una panoramica molto larga
-    // resta bassa, ma senza questo si aprirebbero pagine all'infinito.
-    if (r && ((r.row.full <= room && r.row.h >= 100) || (fresh && pages.length > 1))) {
-      page.push(r.row)
-      left.splice(0, r.take.length)
-      room -= r.row.full + 14
-      // Nella pagina della navigazione una riga sola
-      if (pages.length === 1) room = 0
-    } else {
-      page = []
-      pages.push(page)
-      room = BOTTOM - 48
+const rowPenalty = (h) => 1.5 * (Math.max(0, ROW_GOOD - h) / 10) ** 2
+
+// Il modo migliore di mettere in righe queste foto in altezza room
+function bestRows(list, room) {
+  const best = [{ cost: 0, used: -14, rows: [] }]
+  for (let j = 1; j <= list.length; j++) {
+    best[j] = null
+    for (let k = Math.max(0, j - 4); k < j; k++) {
+      const prev = best[k]
+      if (!prev) continue
+      const part = list.slice(k, j)
+      let row = makeRow(part)
+      if (row.h < ROW_MIN && j - k > 1) continue
+      const natural = row.h
+      // Se non entra per poco, la riga si fa un po' più bassa
+      const free = room - prev.used - 14
+      if (row.full > free) row = makeRow(part, free - (row.full - row.h))
+      if (row.full > free) row = makeRow(part, free - (row.full - row.h))
+      if (row.full > free || row.h < Math.min(natural, ROW_SHRUNK)) continue
+      const used = prev.used + 14 + row.full
+      const cost = prev.cost + rowPenalty(row.h)
+      if (!best[j] || cost < best[j].cost) best[j] = { cost, used, rows: [...prev.rows, row] }
     }
   }
-  return pages
+  return best[list.length]
+}
+
+function layoutPhotos(photos, first) {
+  const n = photos.length
+  const room = BOTTOM - 48
+  const MAX = 10 // foto per pagina da provare
+  // f[i]: il costo di impaginare dalla foto i in poi su pagine di sole foto
+  const f = new Array(n + 1).fill(null)
+  f[n] = { cost: 0, pages: [] }
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = i + 1; j <= Math.min(n, i + MAX); j++) {
+      if (!f[j]) continue
+      let b = bestRows(photos.slice(i, j), room)
+      // Una foto sola che non entra (non dovrebbe): la si mette comunque
+      if (!b && j === i + 1) b = { cost: 0, used: room, rows: [makeRow([photos[i]])] }
+      if (!b) continue
+      const cost = f[j].cost + PAGE_COST + b.cost + 1.5 * ((room - b.used) / 10)
+      if (!f[i] || cost < f[i].cost) f[i] = { cost, pages: [b.rows, ...f[j].pages] }
+    }
+  }
+  // Quante ne vanno nella pagina della navigazione
+  let pick = { cost: f[0].cost + 3 * (Math.max(0, first) / 10), rows: [], j: 0 }
+  if (first >= ROW_MIN) {
+    for (let j = 1; j <= Math.min(n, MAX); j++) {
+      const b = bestRows(photos.slice(0, j), first)
+      if (!b) continue
+      // Lo spazio lasciato vuoto nella pagina della navigazione pesa di più
+      const cost = b.cost + f[j].cost + 3 * ((first - b.used) / 10)
+      if (cost < pick.cost) pick = { cost, rows: b.rows, j }
+    }
+  }
+  return [pick.rows, ...(pick.j === 0 ? f[0].pages : f[pick.j].pages)]
 }
 
 async function drawRows(ctx, rows, y) {
@@ -503,21 +544,26 @@ function tripPages(t, dayNumber, marks) {
   const photos = sortPhotos(d.photos)
   const notes = wrap(d.notes?.trim() || plainStory(t), BODY.font, IN)
 
-  // Altezze, dall'alto
-  const mapY = 92 + (title.length - 1) * size * 1.1
-  const mapH = notes.length > 12 ? 220 : 262
-  const stripY = mapY + mapH + 22
-  let y = stripY + 40
+  // In alto la carta piccola a destra, a sinistra i numeri e le note brevi
+  const top = 92 + (title.length - 1) * size * 1.1
+  const mapW = 250
+  const mapH = 188
+  const mapX = W - M - mapW
+  const colW = IN - mapW - 20
+  const perRow = 3
+  const cellW = colW / perRow
+  const gridH = Math.ceil(cells.length / perRow) * 36
+  const factLines = facts.map(([k, v]) => [k, wrap(v, `10.5px ${SERIF}`, colW - 62).slice(0, 4)])
+  const factsY = top + gridH + 8
+  const factsH = factLines.reduce((a, [, l]) => a + l.length * 13.5 + 5, 0)
+  let y = top + Math.max(mapH, gridH + 8 + factsH) + 22
   const chartY = log.length >= 3 ? y : null
-  if (chartY) y += CHART_H + 12
-  const factLines = facts.map(([k, v]) => [k, wrap(v, `11px ${SERIF}`, IN - 74).slice(0, 3)])
-  const factsY = y
-  y += factLines.reduce((a, [, l]) => a + l.length * 14 + 4, 0) + (facts.length ? 6 : 0)
+  if (chartY) y += CHART_H + 8
   const notesY = y + 10
   const fit = Math.max(0, Math.floor((BOTTOM - notesY) / BODY.line) + 1)
   const here = notes.slice(0, fit)
   const rest = notes.slice(fit)
-  const after = notesY + (here.length - 1) * BODY.line + 18
+  const after = notesY + (here.length - 1) * BODY.line + 20
   const [inPage, ...more] = layoutPhotos(photos, rest.length ? 0 : BOTTOM - after)
 
   const pages = [
@@ -528,11 +574,11 @@ function tripPages(t, dayNumber, marks) {
       ctx.fillStyle = INK
       ctx.font = `${size}px ${SERIF}`
       title.forEach((s, i) => ctx.fillText(s, M, 78 + i * size * 1.1))
-      const view = fitView(allPoints([t]), IN, mapH)
+      const view = fitView(allPoints([t]), mapW, mapH)
       const [a, b] = endsOf(t)
       const round = d.from && d.from === d.to
       ctx.save()
-      ctx.translate(M, mapY)
+      ctx.translate(mapX, top)
       await coastOr(this, ctx, view, {
         density,
         tracks: [t.segments],
@@ -541,16 +587,16 @@ function tripPages(t, dayNumber, marks) {
         stops: [{ lat: a[0], lon: a[1], label: d.from || 'Partenza' }, ...(round ? [] : [{ lat: b[0], lon: b[1], label: d.to || 'Arrivo' }])],
       })
       ctx.restore()
-      strip(ctx, cells, stripY)
-      if (chartY) windChart(ctx, log, chartY)
+      grid(ctx, cells, M, top + 6, cellW, perRow)
       let fy = factsY + 8
       for (const [k, list] of factLines) {
         ctx.fillStyle = SOFT
         ctx.font = `500 6.8px ${SANS}`
         tracked(ctx, upper(k), M, fy, 0.7)
-        lines(ctx, list, M + 74, fy + 1, { font: `11px ${SERIF}`, line: 14 })
-        fy += list.length * 14 + 4
+        lines(ctx, list, M + 62, fy + 1, { font: `10.5px ${SERIF}`, line: 13.5 })
+        fy += list.length * 13.5 + 5
       }
+      if (chartY) windChart(ctx, log, chartY)
       lines(ctx, here, M, notesY, BODY)
       await drawRows(ctx, inPage, after)
     },
